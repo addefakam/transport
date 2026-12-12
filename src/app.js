@@ -11,6 +11,7 @@ import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
 import { operationRoutes } from './routes/operations.js';
 import { insightRoutes } from './routes/insights.js';
+import { newInitialPassword, rememberInitialPassword } from './services/initial-login.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const INTEGRITY = /TX_IMMUTABLE|AUDIT_APPEND_ONLY|VEHICLE_CHANGE_REQUIRES_APPROVAL|VEHICLE_HISTORY_PRESERVED|ADJ_IMMUTABLE/;
@@ -132,12 +133,13 @@ export function databaseErrorHint(err) {
 async function bootstrapAdmin(ctx, log) {
   const n = (await ctx.db.one('SELECT COUNT(*) n FROM users')).n;
   if (n > 0) return;
-  const password = process.env.ADMIN_PASSWORD || `Admin-${crypto.randomBytes(5).toString('hex')}1`;
+  const password = process.env.ADMIN_PASSWORD || newInitialPassword();
   await ctx.db.tx(async (t) => {
     await t.query('SELECT pg_advisory_xact_lock(4242003)');
     if ((await t.one('SELECT COUNT(*) n FROM users')).n > 0) return;
     const u = await t.one(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at)
         VALUES ('sysadmin','System Administrator','system_admin',?,true,true,?) RETURNING id`, hashPassword(password), ctx.clock().toISOString());
+    await rememberInitialPassword(t, password);
     await audit({ ...ctx, db: t }, null, 'system.bootstrap', 'user', u.id, { username: 'sysadmin' });
     if (!process.env.ADMIN_PASSWORD) log?.(`\n[bootstrap] Initial account → username: sysadmin  password: ${password}  (change required at first login)\n`);
   });

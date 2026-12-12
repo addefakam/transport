@@ -339,3 +339,9 @@ details summary { cursor: pointer; color: var(--brand-2); font-weight: 600; marg
   .kpi-hero { background: #fff; color: #000; border: 1px solid #999; } .kpi-hero span, .kpi-hero small { color: #333; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+.initial-login { display: flex; flex-direction: column; gap: .4rem; margin: 0; font-weight: 400; }
+.initial-login > div { font-weight: 700; }
+.initial-login dl { display: grid; grid-template-columns: auto 1fr; gap: .2rem .8rem; margin: 0; }
+.initial-login dt { font-weight: 600; } .initial-login dd { margin: 0; }
+.initial-login code { font-size: 1rem; user-select: all; word-break: break-all; }
