@@ -1,0 +1,219 @@
+// SPA shell: session, role-based navigation, hash router, live event stream.
+import { t, setLang, getLang } from './i18n.js';
+import { get, post, html, raw, $, $$, esc, setCurrency, toast, errMsg } from './core.js';
+import * as ops from './pages-ops.js';
+import * as ins from './pages-insight.js';
+import * as adm from './pages-admin.js';
+
+const state = { user: null, station: '', stream: null, listeners: new Set() };
+export const session = state;
+
+/** Pages: route → { perm (any of), title, render }. */
+const PAGES = {
+  dashboard: { icon: '◧', label: 'nav_dashboard', perms: ['dashboard.view'], render: ins.dashboardPage },
+  exit: { icon: '⇥', label: 'nav_exit', perms: ['exit.approve'], render: ops.exitPage },
+  'my-transactions': { icon: '≡', label: 'nav_my_tx', perms: ['transactions.view.own'], render: ops.transactionsPage },
+  inspect: { icon: '⌖', label: 'nav_inspection', perms: ['inspections.create'], render: ops.inspectPage },
+  vehicles: { icon: '⛟', label: 'nav_vehicles', perms: ['vehicles.manage', 'vehicles.view'], render: ops.vehiclesPage, hideFor: ['payment_officer', 'field_inspector'] },
+  routes: { icon: '⤳', label: 'nav_routes', perms: ['routes.manage'], render: ops.routesPage },
+  transactions: { icon: '≡', label: 'nav_transactions', perms: ['transactions.view.all'], render: ops.transactionsPage },
+  approvals: { icon: '✓', label: 'nav_approvals', perms: ['adjustments.decide', 'vehicles.change.approve'], render: ops.approvalsPage },
+  analytics: { icon: '◔', label: 'nav_analytics', perms: ['analytics.view'], render: ins.analyticsPage },
+  reports: { icon: '▤', label: 'nav_reports', perms: ['reports.view'], render: ins.reportsPage },
+  inspections: { icon: '☷', label: 'nav_inspections', perms: ['inspections.view'], render: ops.inspectionsPage },
+  alerts: { icon: '⚠', label: 'nav_alerts', perms: ['alerts.view'], render: ins.alertsPage },
+  users: { icon: '☺', label: 'nav_users', perms: ['users.manage'], render: adm.usersPage },
+  settings: { icon: '⚙', label: 'nav_settings', perms: ['settings.manage'], render: adm.settingsPage },
+  backups: { icon: '⛁', label: 'nav_backups', perms: ['backups.manage'], render: adm.backupsPage },
+  audit: { icon: '⎘', label: 'nav_audit', perms: ['audit.view'], render: adm.auditPage },
+  account: { icon: '⚿', label: 'nav_account', perms: [], render: adm.accountPage }
+};
+const HOME = { station_admin: 'dashboard', payment_officer: 'exit', field_inspector: 'inspect', system_admin: 'users' };
+
+export const can = (perm) => !!state.user?.permissions.includes(perm);
+const allowed = (p) => !p.perms.length || p.perms.some(can);
+
+/** Subscribe to live server events while the current page is shown. */
+export function onLive(fn) { state.listeners.add(fn); return () => state.listeners.delete(fn); }
+
+function startStream() {
+  state.stream?.close();
+  const es = new EventSource('/api/stream');
+  const relay = (ev) => { const data = JSON.parse(ev.data); state.listeners.forEach((fn) => fn(data)); if (data.type === 'alert') bumpAlerts(data.alert); };
+  for (const type of ['exit', 'exit_blocked', 'entry', 'alert', 'inspection', 'adjustment', 'change_request', 'analysis']) es.addEventListener(type, relay);
+  es.onopen = () => $('#live-dot')?.classList.add('on');
+  es.onerror = () => $('#live-dot')?.classList.remove('on');
+  state.stream = es;
+}
+
+function bumpAlerts(alert) {
+  if (!can('alerts.view')) return;
+  const b = $('#alert-count');
+  if (b) { b.textContent = String((+b.textContent || 0) + 1); b.hidden = false; }
+  if (alert?.severity === 'high') toast(`⚠ ${alert.title}: ${alert.message}`, 'bad', 7000);
+}
+
+async function refreshAlertCount() {
+  if (!can('alerts.view')) return;
+  try {
+    const r = await get('/api/alerts?status=open&limit=1');
+    const n = r.counts.reduce((a, c) => a + c.n, 0);
+    const b = $('#alert-count');
+    if (b) { b.textContent = String(n); b.hidden = !n; }
+  } catch { /* ignore */ }
+}
+
+// ------------------------------------------------------------------ login
+function loginView(msg) {
+  state.stream?.close();
+  document.body.className = 'is-login';
+  $('#app').innerHTML = html`
+    <main class="login-wrap">
+      <form class="login-card" id="login-form" autocomplete="on">
+        <div class="brand-lg"><span class="logo" aria-hidden="true">⛟</span><div><strong>${t('app_title')}</strong><small>${t('app_sub')}</small></div></div>
+        <h1>${t('login_title')}</h1>
+        <p class="muted">${t('login_help')}</p>
+        ${msg ? html`<div class="alert-box bad">${msg}</div>` : ''}
+        <label>${t('username')}<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+        <label>${t('password')}<input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="btn btn-primary btn-block" type="submit">${t('login')}</button>
+        <div class="lang-row">${langSwitch()}</div>
+      </form>
+    </main>`.html;
+  bindLang();
+  $('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const btn = f.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      await post('/api/auth/login', { username: f.username.value.trim(), password: f.password.value });
+      await boot();
+    } catch (err) {
+      loginView(errMsg(err));
+    } finally { btn.disabled = false; }
+  });
+}
+
+function langSwitch() {
+  return html`<div class="lang-switch" role="group" aria-label="Language">
+    <button type="button" data-lang="om" class="${getLang() === 'om' ? 'on' : ''}">Afaan Oromoo</button>
+    <button type="button" data-lang="en" class="${getLang() === 'en' ? 'on' : ''}">English</button></div>`;
+}
+function bindLang() {
+  $$('[data-lang]').forEach((b) => b.addEventListener('click', () => { setLang(b.dataset.lang); state.user ? renderShell() : loginView(); }));
+}
+
+function passwordChangeView() {
+  document.body.className = 'is-login';
+  $('#app').innerHTML = html`<main class="login-wrap"><form class="login-card" id="pw-form">
+    <h1>${t('change_password')}</h1><div class="alert-box warn">${t('pw_must_change')}</div>
+    <label>${t('current_password')}<input name="current_password" type="password" required autocomplete="current-password"></label>
+    <label>${t('new_password')}<input name="new_password" type="password" required minlength="8" autocomplete="new-password"></label>
+    <label>${t('confirm_password')}<input name="confirm" type="password" required minlength="8" autocomplete="new-password"></label>
+    <p class="muted small">${t('pw_policy')}</p>
+    <div id="pw-err"></div>
+    <button class="btn btn-primary btn-block">${t('save')}</button>
+    <button class="btn btn-ghost btn-block" type="button" id="pw-logout">${t('logout')}</button></form></main>`.html;
+  $('#pw-logout').addEventListener('click', logout);
+  $('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (f.new_password.value !== f.confirm.value) { $('#pw-err').innerHTML = html`<div class="alert-box bad">${t('pw_mismatch')}</div>`.html; return; }
+    try {
+      await post('/api/auth/change-password', { current_password: f.current_password.value, new_password: f.new_password.value });
+      toast(t('pw_changed'), 'good');
+      await boot();
+    } catch (err) { $('#pw-err').innerHTML = html`<div class="alert-box bad">${errMsg(err)}</div>`.html; }
+  });
+}
+
+async function logout() {
+  try { await post('/api/auth/logout'); } catch { /* ignore */ }
+  state.user = null;
+  location.hash = '';
+  loginView();
+}
+
+// ------------------------------------------------------------------ shell
+function renderShell() {
+  document.body.className = '';
+  const u = state.user;
+  const nav = Object.entries(PAGES).filter(([k, p]) => k !== 'account' && allowed(p) && !(p.hideFor || []).includes(u.role));
+  $('#app').innerHTML = html`
+    <a class="skip" href="#main">Skip</a>
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menu-btn" aria-label="Menu" aria-expanded="false">☰</button>
+      <div class="brand"><span class="logo" aria-hidden="true">⛟</span><div><strong>${state.station || t('app_title')}</strong><small>${t('app_title')}</small></div></div>
+      <div class="top-right">
+        <span class="live" title="${t('live')}"><i id="live-dot"></i>${t('live')}</span>
+        ${can('alerts.view') ? html`<a class="icon-btn bell" href="#alerts" aria-label="${t('nav_alerts')}">🔔<b id="alert-count" hidden>0</b></a>` : ''}
+        ${langSwitch()}
+        <a class="user-chip" href="#account"><span class="avatar">${u.full_name.slice(0, 1)}</span><span><b>${u.full_name}</b><small>${t(`role_${u.role}`)}</small></span></a>
+        <button class="btn btn-ghost btn-sm" id="logout-btn">${t('logout')}</button>
+      </div>
+    </header>
+    <nav class="sidebar" id="sidebar" aria-label="Main">
+      ${nav.map(([k, p]) => html`<a href="#${k}" data-nav="${k}"><span class="nav-ic" aria-hidden="true">${p.icon}</span>${t(p.label)}</a>`)}
+      <a href="#account" data-nav="account"><span class="nav-ic" aria-hidden="true">${PAGES.account.icon}</span>${t('nav_account')}</a>
+      <div class="sidebar-lang">${langSwitch()}</div>
+    </nav>
+    <div class="scrim" id="scrim"></div>
+    <main id="main" class="main" tabindex="-1"></main>`.html;
+  bindLang();
+  $('#logout-btn').addEventListener('click', logout);
+  const toggle = (open) => { document.body.classList.toggle('nav-open', open); $('#menu-btn').setAttribute('aria-expanded', String(open)); };
+  $('#menu-btn').addEventListener('click', () => toggle(!document.body.classList.contains('nav-open')));
+  $('#scrim').addEventListener('click', () => toggle(false));
+  $('#sidebar').addEventListener('click', (e) => { if (e.target.closest('a')) toggle(false); });
+  route();
+  refreshAlertCount();
+}
+
+let cleanup = [];
+async function route() {
+  if (!state.user) return;
+  const [name, ...rest] = (location.hash.slice(1) || HOME[state.user.role]).split('/');
+  const page = PAGES[name];
+  cleanup.forEach((f) => f()); cleanup = [];
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
+  state.listeners.clear();
+  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name));
+  const main = $('#main');
+  if (!main) return;
+  if (!page) { main.innerHTML = html`<div class="page"><div class="empty">${t('not_found')}</div></div>`.html; return; }
+  if (!allowed(page)) { main.innerHTML = html`<div class="page"><div class="alert-box bad">${t('forbidden_page')}</div></div>`.html; return; }
+  main.innerHTML = html`<div class="page"><div class="loading">${t('loading')}</div></div>`.html;
+  document.title = `${t(page.label)} — ${t('app_title')}`;
+  try {
+    const c = await page.render(main, { params: rest, user: state.user, onCleanup: (f) => cleanup.push(f) });
+    if (typeof c === 'function') cleanup.push(c);
+  } catch (err) {
+    if (err?.status === 401) return;
+    main.innerHTML = html`<div class="page"><div class="alert-box bad">${t('error')}: ${errMsg(err)}</div></div>`.html;
+  }
+}
+
+async function boot() {
+  try {
+    const me = await get('/api/auth/me');
+    state.user = me.user; state.station = me.station; window.__tz = me.tz;
+    setCurrency(me.currency);
+    if (me.user.must_change_password) return passwordChangeView();
+    renderShell();
+    startStream();
+  } catch (err) {
+    if (err.code === 'PASSWORD_CHANGE_REQUIRED') return passwordChangeView();
+    loginView();
+  }
+}
+
+window.addEventListener('hashchange', route);
+window.addEventListener('unauthenticated', () => { if (state.user) { state.user = null; loginView(); } });
+window.addEventListener('pwchange', () => passwordChangeView());
+window.addEventListener('resize', (() => { let id; return () => { clearTimeout(id); id = setTimeout(() => state.user && window.dispatchEvent(new Event('chart-resize')), 200); }; })());
+
+setLang(getLang());
+boot();
+
+export { raw, esc };

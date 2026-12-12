@@ -1,0 +1,271 @@
+// Seeds a demonstration database with ~90 days of realistic station activity.
+// Usage: npm run seed:demo [-- --force]
+// Historical transactions are bulk-inserted; registrations, change requests,
+// adjustments and inspections go through the real service layer (and so
+// produce real audit entries and alerts).
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { openDatabase, tx } from '../src/db.js';
+import { audit } from '../src/audit.js';
+import { hashPassword } from '../src/security.js';
+import { addDays, localParts, sha256, TZ } from '../src/util.js';
+import * as V from '../src/services/vehicles.js';
+import * as X from '../src/services/exits.js';
+import * as I from '../src/services/inspections.js';
+import { runAnalysis } from '../src/services/alerts.js';
+import { createBackup } from '../src/services/backup.js';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dataDir = process.env.DATA_DIR || path.join(ROOT, 'data');
+const dbPath = process.env.DB_PATH || path.join(dataDir, 'station.db');
+const force = process.argv.includes('--force');
+const DAYS = Number(process.env.SEED_DAYS || 90);
+
+if (fs.existsSync(dbPath)) {
+  if (!force) { console.error(`Database exists at ${dbPath}. Re-run with --force to replace it.`); process.exit(1); }
+  for (const s of ['', '-wal', '-shm']) fs.rmSync(dbPath + s, { force: true });
+}
+
+// deterministic PRNG
+let seed = 20261212;
+const rnd = () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const pick = (a) => a[Math.floor(rnd() * a.length)];
+const poisson = (l) => { let L = Math.exp(-l); let k = 0; let p = 1; do { k++; p *= rnd(); } while (p > L); return k - 1; };
+
+const db = openDatabase(dbPath);
+let clockNow = new Date();
+const REAL_NOW = new Date();
+const ctx = { db, bus: new EventEmitter(), tz: TZ, clock: () => new Date(clockNow), uploadDir: path.join(dataDir, 'uploads'), backupDir: process.env.BACKUP_DIR || path.join(ROOT, 'backups') };
+const { date: TODAY, hour: NOW_HOUR, minute: NOW_MIN } = localParts(REAL_NOW, TZ);
+
+// local date + hour + minute (station time zone, UTC+3) → Date
+const OFFSET_H = 3;
+const at = (ymd, h, m = 0) => { const [y, mo, d] = ymd.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, d, h - OFFSET_H, m, Math.floor(rnd() * 60))); };
+
+// ---------------------------------------------------------------- users
+const DEMO_PW = 'Buufata2026';
+const users = [
+  ['sysadmin', 'Abdii Tolasaa', 'system_admin'],
+  ['bulchaa', 'Caaltuu Gammachuu', 'station_admin'],
+  ['kaffaltii1', 'Lammii Bayyanaa', 'payment_officer'],
+  ['kaffaltii2', 'Hawwii Dirribaa', 'payment_officer'],
+  ['kaffaltii3', 'Tolosaa Kumaa', 'payment_officer'],
+  ['kaffaltii4', 'Meseret Alamuu', 'payment_officer'],
+  ['sakattaa1', 'Gaaddisaa Fayyisaa', 'field_inspector'],
+  ['sakattaa2', 'Obsee Raggaasaa', 'field_inspector']
+];
+const startDay = addDays(TODAY, -DAYS);
+clockNow = at(addDays(startDay, -30), 8);
+const U = {};
+for (const [username, full, role] of users) {
+  const r = db.prepare(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,1,0,?)`)
+    .run(username, full, role, hashPassword(DEMO_PW), clockNow.toISOString());
+  U[username] = { id: Number(r.lastInsertRowid), username, full_name: full, role };
+}
+audit(ctx, null, 'system.seed_demo', 'system', null, { days: DAYS });
+db.prepare("UPDATE settings SET value = 'Buufata Konkolaataa Adaamaa' WHERE key = 'station_name'").run();
+
+// ---------------------------------------------------------------- routes
+const routeDefs = [
+  ['ADA-FIN', 'Adaamaa – Finfinnee', 'Adaamaa', 'Finfinnee', 99, 110, 3],
+  ['ADA-BSH', 'Adaamaa – Bishooftuu', 'Adaamaa', 'Bishooftuu', 52, 65, 4],
+  ['ADA-ASL', 'Adaamaa – Asallaa', 'Adaamaa', 'Asallaa', 75, 90, 3],
+  ['ADA-MOJ', 'Adaamaa – Mojoo', 'Adaamaa', 'Mojoo', 27, 40, 6],
+  ['ADA-WAL', 'Adaamaa – Walanciti', 'Adaamaa', 'Walanciti', 24, 35, 6],
+  ['ADA-MAT', 'Adaamaa – Matahaaraa', 'Adaamaa', 'Matahaaraa', 98, 95, 3]
+];
+const admin = U.bulchaa;
+const routes = routeDefs.map(([code, name, origin, destination, distance_km, fee, e]) =>
+  V.createRoute(ctx, admin, { code, name, origin, destination, distance_km, fee, expected_trips_per_day: e }, '127.0.0.1'));
+
+// ---------------------------------------------------------------- vehicles
+const first = ['Abdii', 'Boruu', 'Caalaa', 'Dhaabaa', 'Fayyisaa', 'Gemechu', 'Hirphaa', 'Jaarsoo', 'Kadir', 'Leencoo', 'Margaa', 'Nagaasaa', 'Obsaa', 'Rorisaa', 'Sanyii', 'Tasfaa', 'Waaqoo', 'Yaadataa', 'Bontuu', 'Ayyaantuu', 'Galaanee', 'Iftuu'];
+const last = ['Dhugumaa', 'Gurmuu', 'Fiixee', 'Raggaasaa', 'Bulchaa', 'Tufaa', 'Hundee', 'Mokonnin', 'Jiraataa', 'Kabbadaa', 'Daadhii', 'Wayyeessaa', 'Abdiisaa'];
+const nm = () => `${pick(first)} ${pick(last)}`;
+const vehicles = [];
+const perRoute = [14, 12, 10, 12, 10, 6];
+let plateNo = 10234;
+routes.forEach((r, ri) => {
+  for (let i = 0; i < perRoute[ri]; i++) {
+    plateNo += Math.floor(rnd() * 900) + 37;
+    const regDay = rnd() < 0.9 ? addDays(startDay, -Math.floor(rnd() * 60) - 5) : addDays(TODAY, -Math.floor(rnd() * 40) - 3);
+    clockNow = at(regDay, 9, Math.floor(rnd() * 50));
+    const type = r.fee >= 90 ? pick(['midibus', 'bus', 'minibus']) : 'minibus';
+    const v = V.registerVehicle(ctx, admin, {
+      plate: `${pick(['3', '3', '3', '2'])}-${String(plateNo).slice(-5)} OR`, owner_name: nm(), owner_phone: `09${Math.floor(10000000 + rnd() * 89999999)}`,
+      driver_name: nm(), driver_phone: `09${Math.floor(10000000 + rnd() * 89999999)}`, driver_license: `OR-${Math.floor(100000 + rnd() * 899999)}`,
+      vehicle_type: type, capacity: type === 'bus' ? 60 : type === 'midibus' ? 27 : 12, route_id: r.id
+    }, '127.0.0.1');
+    // reliability: most vehicles 0.75–1.05 of plan; a few chronic under-performers
+    const rel = rnd() < 0.1 ? 0.2 + rnd() * 0.25 : 0.75 + rnd() * 0.3;
+    vehicles.push({ ...v, rel, route: r, regDay });
+  }
+});
+
+// Behavioural scenarios
+const stoppedVehicles = vehicles.slice(3, 6).map((v, i) => ({ v, since: addDays(TODAY, -(5 + i * 4)) })); // silently stopped service
+const suspended = [vehicles[20], vehicles[45]];
+const suspendDay = addDays(TODAY, -21);
+const dipDay = addDays(TODAY, -12); // holiday / disruption: ~45% of normal
+const lowOfficerFrom = addDays(TODAY, -3); // Tolosaa records few transactions recently
+
+// approved suspension (through the real workflow)
+for (const v of suspended) {
+  clockNow = at(suspendDay, 10);
+  const req = V.createChangeRequest(ctx, admin, v.id, { type: 'suspend_service', reason: 'Sakatta\'iinsa teknikaa — fiitiraa fi dhaabbii (brake) jijjiiruu' }, '127.0.0.1');
+  clockNow = at(suspendDay, 11);
+  V.decideChangeRequest(ctx, admin, req.id, true, 'Hayyamameera — gabaasa teknikaa dhiyeessuu qaba', '127.0.0.1');
+}
+// approved route change 30 days ago
+{
+  const v = vehicles[30];
+  const target = routes.find((r) => r.id !== v.route_id && r.code === 'ADA-MOJ');
+  clockNow = at(addDays(TODAY, -30), 9);
+  const req = V.createChangeRequest(ctx, admin, v.id, { type: 'route_change', new_route_id: target.id, reason: 'Fedhii imaltootaa Mojoo dabalee' }, '127.0.0.1');
+  V.decideChangeRequest(ctx, admin, req.id, true, 'Mirkanaa\'e', '127.0.0.1');
+  v.route = target;
+}
+// pending request (shows in approvals)
+clockNow = at(addDays(TODAY, -1), 15);
+V.createChangeRequest(ctx, admin, vehicles[12].id, { type: 'route_change', new_route_id: routes[2].id, reason: 'Abbaan konkolaataa kallattii Asallaa gaafate' }, '127.0.0.1');
+
+// ---------------------------------------------------------------- transactions
+const officers = [U.kaffaltii1, U.kaffaltii2, U.kaffaltii3, U.kaffaltii4];
+const hourWeights = [0, 0, 0, 0, 0, 3, 9, 12, 11, 8, 6, 5, 5, 6, 6, 7, 9, 10, 8, 5, 3, 1, 0, 0];
+const hwSum = hourWeights.reduce((a, b) => a + b, 0);
+const sampleHour = () => { let x = rnd() * hwSum; for (let h = 0; h < 24; h++) { x -= hourWeights[h]; if (x <= 0) return h; } return 12; };
+const weekdayFactor = [0.72, 1.05, 1, 1, 1.02, 1.12, 0.95]; // Sun..Sat
+
+const insTx = db.prepare(`INSERT INTO transactions(tx_no,vehicle_id,plate,route_id,amount,effective_amount,officer_id,officer_name,created_at,local_date,local_hour,idempotency_key,status,receipt_hash)
+  VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,'completed',?)`);
+const insEntry = db.prepare('INSERT INTO entries(vehicle_id,plate,recorded_by,at,local_date) VALUES (?,?,?,?,?)');
+const insAttempt = db.prepare('INSERT INTO exit_attempts(plate,vehicle_id,officer_id,reason,at,local_date) VALUES (?,?,?,?,?,?)');
+let total = 0;
+
+tx(db, () => {
+  for (let d = startDay; d <= TODAY; d = addDays(d, 1)) {
+    const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
+    const dayFactor = weekdayFactor[wd] * (d === dipDay ? 0.45 : 1);
+    const events = [];
+    for (const v of vehicles) {
+      if (v.regDay > d) continue;
+      if (suspended.includes(v) && d >= suspendDay) continue;
+      const st = stoppedVehicles.find((s) => s.v === v);
+      if (st && d >= st.since) continue;
+      const n = poisson(v.route.expected_trips_per_day * v.rel * dayFactor);
+      const hours = Array.from({ length: n }, sampleHour).sort((a, b) => a - b);
+      let lastH = -3;
+      for (let h of hours) {
+        if (h - lastH < 2) h = lastH + 2; // a round trip takes time
+        if (h > 21) break;
+        lastH = h;
+        events.push({ v, h, m: Math.floor(rnd() * 60) });
+      }
+    }
+    events.sort((a, b) => a.h * 60 + a.m - (b.h * 60 + b.m));
+    let seq = 0;
+    for (const e of events) {
+      if (d === TODAY && (e.h > NOW_HOUR || (e.h === NOW_HOUR && e.m > NOW_MIN))) continue;
+      // shifts: officers 1&2 morning/afternoon on odd days, 3&4 on even days, with overlap
+      const dayIdx = Math.round((Date.parse(`${d}T00:00:00Z`) / 86400000));
+      let off = e.h < 13 ? (dayIdx % 2 ? officers[0] : officers[2]) : (dayIdx % 2 ? officers[1] : officers[3]);
+      if (rnd() < 0.15) off = pick(officers);
+      if (off === U.kaffaltii3 && d >= lowOfficerFrom && rnd() < 0.75) off = officers[0];
+      seq++;
+      const when = at(d, e.h, e.m);
+      const txNo = `EX-${d.replaceAll('-', '')}-${String(seq).padStart(5, '0')}`;
+      const amount = e.v.route.fee;
+      insTx.run(txNo, e.v.id, e.v.plate, e.v.route.id, amount, amount, off.id, off.full_name, when.toISOString(), d, e.h,
+        sha256([txNo, e.v.id, e.v.plate, e.v.route.id, amount, off.id, when.toISOString()].join('|')));
+      total++;
+      if (rnd() < 0.85) {
+        const ein = new Date(when.getTime() - (20 + rnd() * 70) * 60000);
+        insEntry.run(e.v.id, e.v.plate, off.id, ein.toISOString(), localParts(ein, TZ).date);
+      }
+    }
+    // blocked attempts
+    if (rnd() < 0.35) { const w = at(d, 7 + Math.floor(rnd() * 10), Math.floor(rnd() * 59)); insAttempt.run(`${pick(['3', '2'])}-${Math.floor(10000 + rnd() * 89999)} AA`, null, pick(officers).id, 'unregistered', w.toISOString(), d); }
+    if (rnd() < 0.25) { const v = pick(vehicles); const w = at(d, 8 + Math.floor(rnd() * 9), Math.floor(rnd() * 59)); insAttempt.run(v.plate, v.id, pick(officers).id, 'duplicate', w.toISOString(), d); }
+  }
+  audit(ctx, null, 'system.seed_transactions', 'transaction', null, { count: total });
+});
+
+// ---------------------------------------------------------------- adjustments (real workflow)
+const someTx = db.prepare(`SELECT id, officer_id, effective_amount, created_at FROM transactions WHERE local_date BETWEEN ? AND ? ORDER BY RANDOM() LIMIT 1`);
+const officerById = Object.fromEntries(officers.map((o) => [o.id, o]));
+for (let i = 0; i < 16; i++) {
+  const d = addDays(TODAY, -Math.floor(rnd() * 40) - 1);
+  const t = someTx.get(d, d);
+  if (!t) continue;
+  const off = officerById[t.officer_id];
+  clockNow = new Date(Date.parse(t.created_at) + 15 * 60000);
+  const isVoid = rnd() < 0.55;
+  try {
+    const a = X.requestAdjustment(ctx, off, t.id, isVoid
+      ? { type: 'void', reason: pick(['Konkolaataan osoo hin ba\'in galmaa\'e', 'Lakkoofsa gabatee dogoggoraan galchame', 'Konkolaataan deebi\'ee buufata seene']) }
+      : { type: 'correct', new_amount: Math.round(t.effective_amount * 0.5), reason: 'Imala walakkaa — kaffaltii walakkaa' }, '127.0.0.1');
+    clockNow = new Date(clockNow.getTime() + 90 * 60000);
+    X.decideAdjustment(ctx, admin, a.id, rnd() < 0.8, 'Ragaa ilaalameera', '127.0.0.1');
+  } catch { /* skip collisions */ }
+}
+// two pending requests today
+for (const off of [U.kaffaltii1, U.kaffaltii2]) {
+  const t = db.prepare('SELECT id, created_at FROM transactions WHERE officer_id = ? ORDER BY created_at DESC LIMIT 1').get(off.id);
+  if (!t) continue;
+  clockNow = new Date(Math.min(REAL_NOW.getTime(), Date.parse(t.created_at) + 10 * 60000));
+  X.requestAdjustment(ctx, off, t.id, { type: 'void', reason: 'Konkolaataan karra irraa deebi\'e — imala hin jalqabne' }, '127.0.0.1');
+}
+
+// ---------------------------------------------------------------- inspections (real workflow)
+const inspectors = [U.sakattaa1, U.sakattaa2];
+const places = ['Karaa Finfinnee — Mojoo', 'Dabarsaa Bishooftuu', 'Buufata Walanciti', 'Karaa Asallaa km 12', 'Magaalaa Adaamaa — Posta', 'Karaa Matahaaraa'];
+for (let i = 0; i < 45; i++) {
+  const d = addDays(TODAY, -Math.floor(rnd() * 30));
+  const h = 9 + Math.floor(rnd() * 8);
+  if (d === TODAY && h >= NOW_HOUR) continue;
+  clockNow = at(d, h, Math.floor(rnd() * 59));
+  const scenario = rnd();
+  let v = pick(vehicles);
+  let body;
+  if (scenario < 0.55) {
+    body = { plate: v.plate, observed_status: 'operating', observed_route_id: v.route.id, passengers_onboard: Math.floor(rnd() * 14) };
+  } else if (scenario < 0.7) {
+    body = { plate: v.plate, observed_status: 'operating', observed_route_id: pick(routes.filter((r) => r.id !== v.route.id)).id, passengers_onboard: 10, notes: 'Konkolaachisaan kallattii biraatti imaltoota fe\'aa ture' };
+  } else if (scenario < 0.8) {
+    v = pick(stoppedVehicles).v;
+    body = { plate: v.plate, observed_status: rnd() < 0.5 ? 'not_operating' : 'operating', observed_route_id: v.route.id, notes: 'Konkolaataan tajaajila buufataa hin kennu' };
+  } else if (scenario < 0.88) {
+    v = pick(suspended);
+    body = { plate: v.plate, observed_status: 'operating', observed_route_id: v.route.id, notes: 'Osoo dhaabbatee jiruu imaltoota fe\'aa jira' };
+  } else if (scenario < 0.94) {
+    body = { plate: `3-${Math.floor(10000 + rnd() * 89999)} AA`, observed_status: 'operating', notes: 'Konkolaataa hin galmoofne imaltoota fe\'aa jira' };
+  } else {
+    body = { plate: v.plate, observed_status: 'operating', observed_route_id: v.route.id, observed_driver: nm(), notes: 'Konkolaachisaa biraa' };
+  }
+  body.lat = +(8.54 + (rnd() - 0.5) * 0.3).toFixed(6);
+  body.lng = +(39.27 + (rnd() - 0.5) * 0.3).toFixed(6);
+  body.gps_accuracy = Math.round(5 + rnd() * 25);
+  body.location_text = pick(places);
+  const who = rnd() < 0.15 ? admin : pick(inspectors);
+  try { I.createInspection(ctx, who, body, '127.0.0.1'); } catch (e) { console.warn('inspection skipped:', e.message); }
+}
+
+// ---------------------------------------------------------------- analysis, backup
+clockNow = REAL_NOW;
+for (let k = 6; k >= 1; k--) { clockNow = new Date(REAL_NOW.getTime() - k * 86400000); runAnalysis(ctx); }
+clockNow = REAL_NOW;
+const raised = runAnalysis(ctx);
+// acknowledge older alerts so the open list reflects current issues
+db.prepare('UPDATE alerts SET ack_by = ?, ack_at = ? WHERE created_at < ?').run(admin.id, REAL_NOW.toISOString(), addDays(TODAY, -7));
+try { createBackup(ctx, null, 'auto'); } catch (e) { console.warn('backup skipped:', e.message); }
+
+const counts = db.prepare(`SELECT (SELECT COUNT(*) FROM vehicles) v, (SELECT COUNT(*) FROM transactions) t, (SELECT COUNT(*) FROM inspections) i,
+  (SELECT COUNT(*) FROM alerts) a, (SELECT COUNT(*) FROM audit_log) l`).get();
+console.log(`\nDemo data ready in ${dbPath}`);
+console.log(`  vehicles ${counts.v} · transactions ${counts.t} · inspections ${counts.i} · alerts ${counts.a} (${raised.length} new now) · audit entries ${counts.l}`);
+console.log(`\nDemo accounts (password for all: ${DEMO_PW}):`);
+for (const [u, n, r] of users) console.log(`  ${u.padEnd(12)} ${r.padEnd(16)} ${n}`);
+console.log('\nStart the server with: npm start\n');
+db.close();

@@ -1,0 +1,9 @@
+{
+  "name": "Sirna Bulchiinsa Buufata Konkolaataa",
+  "short_name": "Buufata",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f5",
+  "theme_color": "#0f3d3e",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

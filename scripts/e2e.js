@@ -1,0 +1,181 @@
+// End-to-end UI test: boots an isolated server with a fresh database, then
+// drives the real web interface in Chromium (Playwright) through each role.
+// Usage: npm run test:e2e   (requires Playwright + Chromium to be available)
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { createApp } from '../src/app.js';
+import { hashPassword } from '../src/security.js';
+
+const require = createRequire(import.meta.url);
+let chromium;
+try { ({ chromium } = require('playwright')); } catch { console.error('Playwright is not installed — skipping e2e.'); process.exit(0); }
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'station-e2e-'));
+const shots = process.env.E2E_SHOTS || null;
+const { app, ctx, close } = createApp({ dbPath: path.join(dir, 'e2e.db'), uploadDir: path.join(dir, 'up'), backupDir: path.join(dir, 'bk'), log: () => {} });
+const PW = 'E2eTest2026';
+const mk = (u, n, r) => ctx.db.prepare(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,1,0,?)`)
+  .run(u, n, r, hashPassword(PW), new Date().toISOString());
+mk('admin', 'Bulchaa E2E', 'station_admin'); mk('officer', 'Kaffaltii E2E', 'payment_officer'); mk('inspector', 'Sakatta\'aa E2E', 'field_inspector'); mk('root', 'Sys E2E', 'system_admin');
+
+const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+const base = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch();
+const errors = [];
+let step = 0;
+const results = [];
+
+async function login(user, viewport = { width: 1366, height: 860 }) {
+  const context = await browser.newContext({ viewport, geolocation: { latitude: 8.54, longitude: 39.27 }, permissions: ['geolocation'] });
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(`${user}: ${e.message}`));
+  page.on('console', (m) => { if (m.type() === 'error' && !/401/.test(m.text()) && !/status of 40[49]/.test(m.text())) errors.push(`${user}: ${m.text()}`); });
+  page.on('dialog', (d) => d.accept(''));
+  await page.goto(base);
+  await page.fill('input[name=username]', user);
+  await page.fill('input[name=password]', PW);
+  await page.click('button[type=submit]');
+  await page.waitForSelector('#main .page h1');
+  return { page, context };
+}
+async function check(name, fn) {
+  step++;
+  try { await fn(); results.push(`ok ${step} - ${name}`); } catch (e) { results.push(`not ok ${step} - ${name}\n   ${e.message}`); }
+}
+const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true }); };
+
+try {
+  // ------------------------------------------------ station admin setup
+  const A = await login('admin');
+  await check('admin lands on the dashboard', async () => { assert.match(await A.page.textContent('h1'), /Daashboordii/); });
+  await check('admin creates a route via the UI', async () => {
+    await A.page.goto(`${base}/#routes`);
+    await A.page.click('#add-r');
+    await A.page.fill('#rf [name=code]', 'ADA-FIN'); await A.page.fill('#rf [name=name]', 'Adaamaa – Finfinnee');
+    await A.page.fill('#rf [name=origin]', 'Adaamaa'); await A.page.fill('#rf [name=destination]', 'Finfinnee');
+    await A.page.fill('#rf [name=fee]', '110');
+    await A.page.click('#rf button.btn-primary');
+    await A.page.waitForSelector('text=ADA-FIN');
+  });
+  await check('admin registers a vehicle via the UI', async () => {
+    await A.page.goto(`${base}/#vehicles`);
+    await A.page.click('#add-v');
+    await A.page.fill('#vf [name=plate]', '3-54321 OR'); await A.page.fill('#vf [name=owner_name]', 'Abdii Bulchaa');
+    await A.page.fill('#vf [name=driver_name]', 'Boruu Tufaa');
+    await A.page.click('#vf button.btn-primary');
+    await A.page.waitForSelector('text=3-54321 OR');
+  });
+
+  // ------------------------------------------------ payment officer
+  const O = await login('officer', { width: 390, height: 844 });
+  await check('officer lands on the payment/exit page (mobile)', async () => { await O.page.waitForSelector('#approve-btn'); });
+  await check('plate preview shows registration status', async () => {
+    await O.page.fill('#plate', '3-54321 or');
+    await O.page.waitForSelector('.pv-good');
+  });
+  await check('one APPROVE EXIT press records payment + exit and shows the receipt', async () => {
+    await O.page.click('#approve-btn');
+    await O.page.waitForSelector('#receipt');
+    const txt = await O.page.textContent('#receipt');
+    assert.match(txt, /EX-\d{8}-00001/); assert.match(txt, /110\.00/); assert.match(txt, /Kaffaltii E2E/);
+    await shot(O.page, 'officer-receipt');
+  });
+  await check('immediate repeat is blocked as duplicate', async () => {
+    await O.page.fill('#plate', '3-54321 OR');
+    await O.page.click('#approve-btn');
+    await O.page.waitForSelector('.bad-card');
+    assert.match(await O.page.textContent('.bad-card'), /DUPLICATE_EXIT/);
+  });
+  await check('unregistered vehicle shows a warning and is blocked', async () => {
+    await O.page.fill('#plate', '9-99999 AA');
+    await O.page.waitForSelector('.pv-bad');
+    await O.page.click('#approve-btn');
+    await O.page.waitForSelector('.bad-card >> text=VEHICLE_NOT_REGISTERED');
+    await shot(O.page, 'officer-blocked');
+  });
+  await check('officer requests a correction on own transaction', async () => {
+    await O.page.click('[data-adj]');
+    await O.page.fill('#adj-form [name=new_amount]', '55');
+    await O.page.fill('#adj-form [name=reason]', 'Imala walakkaa qofa');
+    await O.page.click('#adj-form button.btn-primary');
+    await O.page.waitForSelector('.toast-good');
+  });
+  await check('officer cannot open admin pages', async () => {
+    await O.page.goto(`${base}/#dashboard`);
+    await O.page.waitForSelector('.alert-box.bad');
+  });
+
+  // ------------------------------------------------ field inspector
+  const I = await login('inspector', { width: 390, height: 844 });
+  await check('inspector records a field inspection; system flags discrepancies', async () => {
+    await I.page.fill('#ip', 'XX-1234');
+    await I.page.click('#lookup button');
+    await I.page.waitForSelector('#insp-form:not([hidden])');
+    await I.page.fill('#insp-form [name=location_text]', 'Karaa Mojoo');
+    await I.page.click('#insp-form button.btn-lg');
+    await I.page.waitForSelector('#insp-result .findings');
+    assert.match(await I.page.textContent('#insp-result'), /hin galmoofne/);
+    await shot(I.page, 'inspector-findings');
+  });
+
+  // ------------------------------------------------ admin oversight
+  await check('dashboard reflects the live transaction and alerts', async () => {
+    await A.page.goto(`${base}/#dashboard`);
+    await A.page.waitForSelector('.kpi-hero');
+    assert.match(await A.page.textContent('.kpi-hero'), /110\.00/);
+    assert.ok(await A.page.$('#ch-trend svg'));
+    await shot(A.page, 'admin-dashboard');
+  });
+  await check('admin approves the correction; transaction becomes "corrected"', async () => {
+    await A.page.goto(`${base}/#approvals`);
+    await A.page.waitForSelector('[data-adj][data-ok="1"]');
+    await shot(A.page, 'admin-approvals');
+    await A.page.click('[data-adj][data-ok="1"]');
+    await A.page.waitForSelector('.toast-good');
+    await A.page.goto(`${base}/#transactions`);
+    await A.page.waitForSelector('#tx-list .badge:has-text("Sirreeffame")');
+  });
+  await check('alerts page lists unregistered-vehicle and duplicate alerts', async () => {
+    await A.page.goto(`${base}/#alerts`);
+    await A.page.waitForSelector('.alert-item');
+    const txt = await A.page.textContent('#al-list');
+    assert.match(txt, /hin galmoofne/); assert.match(txt, /deddeebi/);
+  });
+  await check('analytics and reports render', async () => {
+    await A.page.goto(`${base}/#analytics`); await A.page.waitForSelector('#a-trend svg');
+    await A.page.goto(`${base}/#reports`); await A.page.waitForSelector('.report-head');
+  });
+  await check('language switch to English works', async () => {
+    await A.page.click('.topbar [data-lang=en]');
+    await A.page.waitForSelector('text=Reports');
+  });
+
+  // ------------------------------------------------ system administrator
+  const S = await login('root');
+  await check('system admin creates a user and gets a temporary password', async () => {
+    await S.page.goto(`${base}/#users`);
+    await S.page.click('#add-u');
+    await S.page.fill('#uf [name=username]', 'newofficer'); await S.page.fill('#uf [name=full_name]', 'New Officer');
+    await S.page.selectOption('#uf [name=role]', 'payment_officer');
+    await S.page.click('#uf button.btn-primary');
+    await S.page.waitForSelector('.temp-pw');
+  });
+  await check('audit chain verifies in the UI', async () => {
+    await S.page.goto(`${base}/#audit`);
+    await S.page.click('#verify');
+    await S.page.waitForSelector('.alert-box.good');
+  });
+  await check('no unexpected browser errors', async () => { assert.deepEqual(errors, []); });
+} finally {
+  await browser.close();
+  await new Promise((r) => server.close(r));
+  close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+console.log(results.join('\n'));
+const failed = results.filter((r) => r.startsWith('not ok')).length;
+console.log(`\n# e2e: ${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
