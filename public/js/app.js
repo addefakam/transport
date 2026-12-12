@@ -1,4 +1,4 @@
-// SPA shell: session, role-based navigation, hash router, live event stream.
+// SPA shell: session, role-based navigation, hash router, live event feed (polling).
 import { t, setLang, getLang } from './i18n.js';
 import { get, post, html, raw, $, $$, esc, setCurrency, toast, errMsg } from './core.js';
 import * as ops from './pages-ops.js';
@@ -36,14 +36,31 @@ const allowed = (p) => !p.perms.length || p.perms.some(can);
 /** Subscribe to live server events while the current page is shown. */
 export function onLive(fn) { state.listeners.add(fn); return () => state.listeners.delete(fn); }
 
+// Live updates by polling /api/live (works on serverless hosting: no long-lived
+// connections). Faster while the tab is visible, slower in the background.
 function startStream() {
   state.stream?.close();
-  const es = new EventSource('/api/stream');
-  const relay = (ev) => { const data = JSON.parse(ev.data); state.listeners.forEach((fn) => fn(data)); if (data.type === 'alert') bumpAlerts(data.alert); };
-  for (const type of ['exit', 'exit_blocked', 'entry', 'alert', 'inspection', 'adjustment', 'change_request', 'analysis']) es.addEventListener(type, relay);
-  es.onopen = () => $('#live-dot')?.classList.add('on');
-  es.onerror = () => $('#live-dot')?.classList.remove('on');
-  state.stream = es;
+  let cursor = null;
+  let stopped = false;
+  let timer = null;
+  const relay = (data) => { state.listeners.forEach((fn) => fn(data)); if (data.type === 'alert') bumpAlerts(data.alert); };
+  const tick = async () => {
+    if (stopped) return;
+    try {
+      const r = await get(cursor == null ? '/api/live' : `/api/live?after=${cursor}`);
+      if (stopped) return;
+      cursor = r.last_id;
+      r.events.forEach(relay);
+      $('#live-dot')?.classList.add('on');
+    } catch {
+      $('#live-dot')?.classList.remove('on');
+    }
+    if (!stopped) timer = setTimeout(tick, document.hidden ? 20_000 : 4_000);
+  };
+  const wake = () => { if (!document.hidden && !stopped) { clearTimeout(timer); tick(); } };
+  document.addEventListener('visibilitychange', wake);
+  tick();
+  state.stream = { close() { stopped = true; clearTimeout(timer); document.removeEventListener('visibilitychange', wake); } };
 }
 
 function bumpAlerts(alert) {

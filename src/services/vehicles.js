@@ -1,16 +1,18 @@
 // Vehicle registry, service routes and the approval-gated change workflow.
-import { plain, plainAll, tx } from '../db.js';
 import { audit } from '../audit.js';
+import { publish } from '../live.js';
 import { bad, conflict, notFound, num, plateKey, str, validatePlate, round2 } from '../util.js';
 import { raiseAlert } from './alerts.js';
 import { FINDING_LABELS } from './inspections.js';
 
+const withDb = (ctx, t) => ({ ...ctx, db: t });
+
 // ------------------------------------------------------------------ routes
-export function listRoutes(ctx, { includeInactive = true } = {}) {
-  return plainAll(ctx.db.prepare(`SELECT r.*,
+export async function listRoutes(ctx, { includeInactive = true } = {}) {
+  return ctx.db.all(`SELECT r.*,
       (SELECT COUNT(*) FROM vehicles v WHERE v.route_id = r.id AND v.status = 'active') active_vehicles,
       (SELECT COUNT(*) FROM vehicles v WHERE v.route_id = r.id) total_vehicles
-    FROM routes r ${includeInactive ? '' : 'WHERE r.active = 1'} ORDER BY r.code`).all());
+    FROM routes r ${includeInactive ? '' : 'WHERE r.active'} ORDER BY r.code`);
 }
 
 function routeInput(b, partial = false) {
@@ -26,42 +28,39 @@ function routeInput(b, partial = false) {
   };
 }
 
-export function createRoute(ctx, user, body, ip) {
+export async function createRoute(ctx, user, body, ip) {
   const r = routeInput(body);
   const now = ctx.clock().toISOString();
-  return tx(ctx.db, () => {
-    if (ctx.db.prepare('SELECT 1 FROM routes WHERE code = ?').get(r.code)) throw conflict('ROUTE_EXISTS', 'Koodiin kallattii kun duraan jira');
-    const res = ctx.db.prepare(`INSERT INTO routes(code,name,origin,destination,distance_km,fee,expected_trips_per_day,created_at,updated_at)
-                                VALUES (?,?,?,?,?,?,?,?,?)`)
-      .run(r.code, r.name, r.origin, r.destination, r.distance_km, round2(r.fee), r.expected_trips_per_day ?? 4, now, now);
-    const id = Number(res.lastInsertRowid);
-    ctx.db.prepare('INSERT INTO route_fee_history(route_id,old_fee,new_fee,changed_by,changed_at) VALUES (?,?,?,?,?)')
-      .run(id, null, round2(r.fee), user.id, now);
-    audit(ctx, user, 'route.create', 'route', id, r, ip);
-    return plain(ctx.db.prepare('SELECT * FROM routes WHERE id = ?').get(id));
+  return ctx.db.tx(async (t) => {
+    if (await t.one('SELECT 1 FROM routes WHERE lower(code) = lower(?)', r.code)) throw conflict('ROUTE_EXISTS', 'Koodiin kallattii kun duraan jira');
+    const row = await t.one(`INSERT INTO routes(code,name,origin,destination,distance_km,fee,expected_trips_per_day,created_at,updated_at)
+                             VALUES (?,?,?,?,?,?,?,?,?) RETURNING *`,
+    r.code, r.name, r.origin, r.destination, r.distance_km, round2(r.fee), r.expected_trips_per_day ?? 4, now, now);
+    await t.run('INSERT INTO route_fee_history(route_id,old_fee,new_fee,changed_by,changed_at) VALUES (?,?,?,?,?)', row.id, null, round2(r.fee), user.id, now);
+    await audit(withDb(ctx, t), user, 'route.create', 'route', row.id, r, ip);
+    return row;
   });
 }
 
-export function updateRoute(ctx, user, id, body, ip) {
-  const cur = ctx.db.prepare('SELECT * FROM routes WHERE id = ?').get(id);
+export async function updateRoute(ctx, user, id, body, ip) {
+  const cur = await ctx.db.one('SELECT * FROM routes WHERE id = ?', id);
   if (!cur) throw notFound('ROUTE_NOT_FOUND', 'Kallattiin hin argamne');
   const r = routeInput(body, true);
-  const active = body.active === undefined ? cur.active : (body.active ? 1 : 0);
   const next = {
     name: r.name ?? cur.name, origin: r.origin ?? cur.origin, destination: r.destination ?? cur.destination,
     distance_km: r.distance_km ?? cur.distance_km, fee: r.fee == null ? cur.fee : round2(r.fee),
-    expected_trips_per_day: r.expected_trips_per_day ?? cur.expected_trips_per_day, active
+    expected_trips_per_day: r.expected_trips_per_day ?? cur.expected_trips_per_day,
+    active: body.active === undefined ? cur.active : !!body.active
   };
   const now = ctx.clock().toISOString();
-  return tx(ctx.db, () => {
-    ctx.db.prepare(`UPDATE routes SET name=?,origin=?,destination=?,distance_km=?,fee=?,expected_trips_per_day=?,active=?,updated_at=? WHERE id=?`)
-      .run(next.name, next.origin, next.destination, next.distance_km, next.fee, next.expected_trips_per_day, next.active, now, id);
+  return ctx.db.tx(async (t) => {
+    const row = await t.one(`UPDATE routes SET name=?,origin=?,destination=?,distance_km=?,fee=?,expected_trips_per_day=?,active=?,updated_at=? WHERE id=? RETURNING *`,
+      next.name, next.origin, next.destination, next.distance_km, next.fee, next.expected_trips_per_day, next.active, now, id);
     if (next.fee !== cur.fee) {
-      ctx.db.prepare('INSERT INTO route_fee_history(route_id,old_fee,new_fee,changed_by,changed_at) VALUES (?,?,?,?,?)')
-        .run(id, cur.fee, next.fee, user.id, now);
+      await t.run('INSERT INTO route_fee_history(route_id,old_fee,new_fee,changed_by,changed_at) VALUES (?,?,?,?,?)', id, cur.fee, next.fee, user.id, now);
     }
-    audit(ctx, user, 'route.update', 'route', id, { before: plain(cur), after: next }, ip);
-    return plain(ctx.db.prepare('SELECT * FROM routes WHERE id = ?').get(id));
+    await audit(withDb(ctx, t), user, 'route.update', 'route', id, { before: cur, after: next }, ip);
+    return row;
   });
 }
 
@@ -70,31 +69,32 @@ const VEHICLE_SELECT = `SELECT v.*, r.code route_code, r.name route_name, r.fee 
   (SELECT MAX(created_at) FROM transactions t WHERE t.vehicle_id = v.id AND t.status != 'voided') last_exit_at
   FROM vehicles v JOIN routes r ON r.id = v.route_id`;
 
-export function findVehicleByPlate(ctx, plate) {
+export async function findVehicleByPlate(ctx, plate) {
   const key = plateKey(plate);
   if (!key) return null;
-  return plain(ctx.db.prepare(`${VEHICLE_SELECT} WHERE v.plate_key = ?`).get(key));
+  return (await ctx.db.one(`${VEHICLE_SELECT} WHERE v.plate_key = ?`, key)) || null;
 }
-export function getVehicle(ctx, id) {
-  const v = ctx.db.prepare(`${VEHICLE_SELECT} WHERE v.id = ?`).get(id);
+export async function getVehicle(ctx, id) {
+  const v = await ctx.db.one(`${VEHICLE_SELECT} WHERE v.id = ?`, id);
   if (!v) throw notFound('VEHICLE_NOT_FOUND', 'Konkolaataan hin argamne');
-  return plain(v);
+  return v;
 }
 
-export function listVehicles(ctx, { q, status, route_id, limit = 200, offset = 0 } = {}) {
+export async function listVehicles(ctx, { q, status, route_id, limit = 200, offset = 0 } = {}) {
   const where = [];
   const args = [];
   if (q) {
-    where.push('(v.plate_key LIKE ? OR v.owner_name LIKE ? OR v.driver_name LIKE ?)');
+    where.push('(v.plate_key LIKE ? OR v.owner_name ILIKE ? OR v.driver_name ILIKE ?)');
     args.push(`%${plateKey(q)}%`, `%${q}%`, `%${q}%`);
   }
-  if (status) { where.push('v.status = ?'); args.push(status); }
+  if (status) { where.push('v.status = ?'); args.push(String(status)); }
   if (route_id) { where.push('v.route_id = ?'); args.push(Number(route_id)); }
   const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const rows = plainAll(ctx.db.prepare(`${VEHICLE_SELECT} ${w} ORDER BY v.plate LIMIT ? OFFSET ?`)
-    .all(...args, Math.min(Number(limit) || 200, 1000), Number(offset) || 0));
-  const total = ctx.db.prepare(`SELECT COUNT(*) n FROM vehicles v ${w}`).get(...args).n;
-  return { rows, total };
+  const [rows, total] = await Promise.all([
+    ctx.db.all(`${VEHICLE_SELECT} ${w} ORDER BY v.plate LIMIT ? OFFSET ?`, ...args, Math.min(Number(limit) || 200, 1000), Number(offset) || 0),
+    ctx.db.one(`SELECT COUNT(*) n FROM vehicles v ${w}`, ...args)
+  ]);
+  return { rows, total: total.n };
 }
 
 const VEHICLE_TYPES = ['minibus', 'midibus', 'bus', 'taxi', 'other'];
@@ -115,37 +115,37 @@ function vehicleInput(b, partial) {
   return out;
 }
 
-function vehicleEvent(ctx, vehicleId, type, detail, actorId) {
-  ctx.db.prepare('INSERT INTO vehicle_events(vehicle_id,event_type,detail,actor_id,at) VALUES (?,?,?,?,?)')
-    .run(vehicleId, type, detail ? JSON.stringify(detail) : null, actorId ?? null, ctx.clock().toISOString());
+async function vehicleEvent(ctx, t, vehicleId, type, detail, actorId) {
+  await t.run('INSERT INTO vehicle_events(vehicle_id,event_type,detail,actor_id,at) VALUES (?,?,?,?,?)',
+    vehicleId, type, detail ? JSON.stringify(detail) : null, actorId ?? null, ctx.clock().toISOString());
 }
 
-export function registerVehicle(ctx, user, body, ip) {
+export async function registerVehicle(ctx, user, body, ip) {
   const { plate, key } = validatePlate(body.plate);
   const v = vehicleInput(body, false);
   const routeId = num(body.route_id, { field: 'route_id', required: true, int: true, min: 1 });
   const now = ctx.clock().toISOString();
-  return tx(ctx.db, () => {
-    const route = ctx.db.prepare('SELECT * FROM routes WHERE id = ?').get(routeId);
+  const id = await ctx.db.tx(async (t) => {
+    const route = await t.one('SELECT * FROM routes WHERE id = ?', routeId);
     if (!route || !route.active) throw bad('ROUTE_INVALID', 'Kallattiin tajaajilaa hin jiru ykn hojii irra hin jiru');
-    if (ctx.db.prepare('SELECT 1 FROM vehicles WHERE plate_key = ?').get(key)) {
+    if (await t.one('SELECT 1 FROM vehicles WHERE plate_key = ?', key)) {
       throw conflict('PLATE_EXISTS', 'Konkolaataan lakkoofsa gabatee kanaan duraan galmaa\'eera');
     }
-    const r = ctx.db.prepare(`INSERT INTO vehicles(plate,plate_key,owner_name,owner_phone,driver_name,driver_phone,driver_license,
+    const row = await t.one(`INSERT INTO vehicles(plate,plate_key,owner_name,owner_phone,driver_name,driver_phone,driver_license,
         vehicle_type,capacity,route_id,status,service_obligation,registered_at,registered_by,updated_at,notes)
-        VALUES (?,?,?,?,?,?,?,?,?,?,'active',1,?,?,?,?)`)
-      .run(plate, key, v.owner_name, v.owner_phone, v.driver_name, v.driver_phone, v.driver_license,
-        v.vehicle_type, v.capacity, routeId, now, user.id, now, v.notes);
-    const id = Number(r.lastInsertRowid);
-    vehicleEvent(ctx, id, 'registered', { plate, route: route.code, ...v }, user.id);
-    audit(ctx, user, 'vehicle.register', 'vehicle', id, { plate, route_id: routeId }, ip);
-    return getVehicle(ctx, id);
+        VALUES (?,?,?,?,?,?,?,?,?,?,'active',true,?,?,?,?) RETURNING id`,
+    plate, key, v.owner_name, v.owner_phone, v.driver_name, v.driver_phone, v.driver_license,
+    v.vehicle_type, v.capacity, routeId, now, user.id, now, v.notes);
+    await vehicleEvent(ctx, t, row.id, 'registered', { plate, route: route.code, ...v }, user.id);
+    await audit(withDb(ctx, t), user, 'vehicle.register', 'vehicle', row.id, { plate, route_id: routeId }, ip);
+    return row.id;
   });
+  return getVehicle(ctx, id);
 }
 
 /** Non-critical details (owner, driver, contacts). Route/status need approval. */
-export function updateVehicleDetails(ctx, user, id, body, ip) {
-  const cur = ctx.db.prepare('SELECT * FROM vehicles WHERE id = ?').get(id);
+export async function updateVehicleDetails(ctx, user, id, body, ip) {
+  const cur = await ctx.db.one('SELECT * FROM vehicles WHERE id = ?', id);
   if (!cur) throw notFound('VEHICLE_NOT_FOUND', 'Konkolaataan hin argamne');
   if (body.route_id !== undefined && Number(body.route_id) !== cur.route_id) {
     throw bad('APPROVAL_REQUIRED', 'Kallattii jijjiiruuf gaaffii jijjiiramaa fi hayyama bulchaa barbaachisa');
@@ -159,26 +159,25 @@ export function updateVehicleDetails(ctx, user, id, body, ip) {
     if (body[k] !== undefined && val !== cur[k]) changes[k] = { from: cur[k], to: val };
   }
   if (!Object.keys(changes).length) return getVehicle(ctx, id);
-  return tx(ctx.db, () => {
+  await ctx.db.tx(async (t) => {
     const sets = Object.keys(changes).map((k) => `${k} = ?`).join(', ');
-    ctx.db.prepare(`UPDATE vehicles SET ${sets}, updated_at = ? WHERE id = ?`)
-      .run(...Object.values(changes).map((c) => c.to), ctx.clock().toISOString(), id);
-    vehicleEvent(ctx, id, 'details_updated', changes, user.id);
-    audit(ctx, user, 'vehicle.update', 'vehicle', id, changes, ip);
-    return getVehicle(ctx, id);
+    await t.run(`UPDATE vehicles SET ${sets}, updated_at = ? WHERE id = ?`, ...Object.values(changes).map((c) => c.to), ctx.clock().toISOString(), id);
+    await vehicleEvent(ctx, t, id, 'details_updated', changes, user.id);
+    await audit(withDb(ctx, t), user, 'vehicle.update', 'vehicle', id, changes, ip);
   });
+  return getVehicle(ctx, id);
 }
 
 // ------------------------------------------------------- change requests
-export function createChangeRequest(ctx, user, vehicleId, body, ip) {
-  const v = ctx.db.prepare('SELECT * FROM vehicles WHERE id = ?').get(vehicleId);
+export async function createChangeRequest(ctx, user, vehicleId, body, ip) {
+  const v = await ctx.db.one('SELECT * FROM vehicles WHERE id = ?', vehicleId);
   if (!v) throw notFound('VEHICLE_NOT_FOUND', 'Konkolaataan hin argamne');
   const type = body.type;
   const reason = str(body.reason, { field: 'reason', required: true, min: 3, max: 500 });
   let oldValue; let newValue;
   if (type === 'route_change') {
     const rid = num(body.new_route_id, { field: 'new_route_id', required: true, int: true, min: 1 });
-    const route = ctx.db.prepare('SELECT * FROM routes WHERE id = ? AND active = 1').get(rid);
+    const route = await ctx.db.one('SELECT * FROM routes WHERE id = ? AND active', rid);
     if (!route) throw bad('ROUTE_INVALID', 'Kallattiin haaraan hin argamne');
     if (rid === v.route_id) throw bad('NO_CHANGE', 'Kallattiin haaraan kan amma jiru wajjin tokko');
     oldValue = String(v.route_id); newValue = String(rid);
@@ -194,79 +193,84 @@ export function createChangeRequest(ctx, user, vehicleId, body, ip) {
   } else {
     throw bad('VALIDATION', 'type invalid', { field: 'type' });
   }
-  return tx(ctx.db, () => {
-    if (ctx.db.prepare("SELECT 1 FROM vehicle_change_requests WHERE vehicle_id = ? AND state = 'pending'").get(vehicleId)) {
-      throw conflict('PENDING_REQUEST', 'Gaaffiin jijjiiramaa murtoo eegu duraan jira');
-    }
-    const r = ctx.db.prepare(`INSERT INTO vehicle_change_requests(vehicle_id,type,old_value,new_value,reason,requested_by,requested_at)
-                              VALUES (?,?,?,?,?,?,?)`).run(vehicleId, type, oldValue, newValue, reason, user.id, ctx.clock().toISOString());
-    const id = Number(r.lastInsertRowid);
-    vehicleEvent(ctx, vehicleId, 'change_requested', { request_id: id, type, from: oldValue, to: newValue, reason }, user.id);
-    audit(ctx, user, 'vehicle.change.request', 'vehicle_change_request', id, { vehicle_id: vehicleId, type, oldValue, newValue, reason }, ip);
-    ctx.bus.emit('event', { type: 'change_request', id });
-    return plain(ctx.db.prepare('SELECT * FROM vehicle_change_requests WHERE id = ?').get(id));
-  });
+  let row;
+  try {
+    row = await ctx.db.tx(async (t) => {
+      const r = await t.one(`INSERT INTO vehicle_change_requests(vehicle_id,type,old_value,new_value,reason,requested_by,requested_at)
+                             VALUES (?,?,?,?,?,?,?) RETURNING *`, vehicleId, type, oldValue, newValue, reason, user.id, ctx.clock().toISOString());
+      await vehicleEvent(ctx, t, vehicleId, 'change_requested', { request_id: r.id, type, from: oldValue, to: newValue, reason }, user.id);
+      await audit(withDb(ctx, t), user, 'vehicle.change.request', 'vehicle_change_request', r.id, { vehicle_id: vehicleId, type, oldValue, newValue, reason }, ip);
+      return r;
+    });
+  } catch (e) {
+    if (e.code === '23505') throw conflict('PENDING_REQUEST', 'Gaaffiin jijjiiramaa murtoo eegu duraan jira');
+    throw e;
+  }
+  await publish(ctx, { type: 'change_request', id: row.id });
+  return row;
 }
 
-export function listChangeRequests(ctx, { state, vehicle_id } = {}) {
+export async function listChangeRequests(ctx, { state, vehicle_id } = {}) {
   const where = [];
   const args = [];
-  if (state) { where.push('c.state = ?'); args.push(state); }
+  if (state) { where.push('c.state = ?'); args.push(String(state)); }
   if (vehicle_id) { where.push('c.vehicle_id = ?'); args.push(Number(vehicle_id)); }
-  return plainAll(ctx.db.prepare(`SELECT c.*, v.plate, ru.full_name requested_by_name, du.full_name decided_by_name
+  return ctx.db.all(`SELECT c.*, v.plate, ru.full_name requested_by_name, du.full_name decided_by_name
       FROM vehicle_change_requests c JOIN vehicles v ON v.id = c.vehicle_id
       JOIN users ru ON ru.id = c.requested_by LEFT JOIN users du ON du.id = c.decided_by
-      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.requested_at DESC LIMIT 300`).all(...args));
+      ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY c.requested_at DESC LIMIT 300`, ...args);
 }
 
-export function decideChangeRequest(ctx, user, id, approve, note, ip) {
+export async function decideChangeRequest(ctx, user, id, approve, note, ip) {
   const now = ctx.clock().toISOString();
-  return tx(ctx.db, () => {
-    const c = ctx.db.prepare('SELECT * FROM vehicle_change_requests WHERE id = ?').get(id);
+  const cleanNote = str(note, { field: 'note', max: 500 });
+  const row = await ctx.db.tx(async (t) => {
+    const c = await t.one('SELECT * FROM vehicle_change_requests WHERE id = ? FOR UPDATE', id);
     if (!c) throw notFound('REQUEST_NOT_FOUND', 'Gaaffiin hin argamne');
     if (c.state !== 'pending') throw conflict('ALREADY_DECIDED', 'Gaaffiin kun duraan murtaa\'eera');
-    ctx.db.prepare('UPDATE vehicle_change_requests SET state=?, decided_by=?, decided_at=?, decision_note=? WHERE id=?')
-      .run(approve ? 'approved' : 'rejected', user.id, now, str(note, { field: 'note', max: 500 }), id);
+    await t.run('UPDATE vehicle_change_requests SET state=?, decided_by=?, decided_at=?, decision_note=? WHERE id=?',
+      approve ? 'approved' : 'rejected', user.id, now, cleanNote, id);
     if (approve) {
-      if (c.type === 'route_change') {
-        ctx.db.prepare('UPDATE vehicles SET route_id = ?, updated_at = ? WHERE id = ?').run(Number(c.new_value), now, c.vehicle_id);
-      } else {
-        ctx.db.prepare('UPDATE vehicles SET status = ?, updated_at = ? WHERE id = ?').run(c.new_value, now, c.vehicle_id);
-      }
-      ctx.db.prepare('UPDATE vehicle_change_requests SET applied = 1 WHERE id = ?').run(id);
+      if (c.type === 'route_change') await t.run('UPDATE vehicles SET route_id = ?, updated_at = ? WHERE id = ?', Number(c.new_value), now, c.vehicle_id);
+      else await t.run('UPDATE vehicles SET status = ?, updated_at = ? WHERE id = ?', c.new_value, now, c.vehicle_id);
+      await t.run('UPDATE vehicle_change_requests SET applied = true WHERE id = ?', id);
     }
-    vehicleEvent(ctx, c.vehicle_id, approve ? 'change_approved' : 'change_rejected',
-      { request_id: id, type: c.type, from: c.old_value, to: c.new_value, note }, user.id);
-    audit(ctx, user, approve ? 'vehicle.change.approve' : 'vehicle.change.reject', 'vehicle_change_request', id,
-      { vehicle_id: c.vehicle_id, type: c.type, from: c.old_value, to: c.new_value, note }, ip);
-    ctx.bus.emit('event', { type: 'change_request', id });
-    return plain(ctx.db.prepare('SELECT * FROM vehicle_change_requests WHERE id = ?').get(id));
+    await vehicleEvent(ctx, t, c.vehicle_id, approve ? 'change_approved' : 'change_rejected',
+      { request_id: id, type: c.type, from: c.old_value, to: c.new_value, note: cleanNote }, user.id);
+    await audit(withDb(ctx, t), user, approve ? 'vehicle.change.approve' : 'vehicle.change.reject', 'vehicle_change_request', id,
+      { vehicle_id: c.vehicle_id, type: c.type, from: c.old_value, to: c.new_value, note: cleanNote }, ip);
+    return t.one('SELECT * FROM vehicle_change_requests WHERE id = ?', id);
   });
+  await publish(ctx, { type: 'change_request', id });
+  return row;
 }
 
 /** Full history of a vehicle: events, payments/exits, inspections, change requests. */
-export function vehicleHistory(ctx, id) {
-  const vehicle = getVehicle(ctx, id);
+export async function vehicleHistory(ctx, id) {
+  const vehicle = await getVehicle(ctx, id);
   const db = ctx.db;
+  const [events, transactions, inspections, changeRequests, blocked, stats] = await Promise.all([
+    db.all(`SELECT e.*, u.full_name actor_name FROM vehicle_events e LEFT JOIN users u ON u.id = e.actor_id
+            WHERE vehicle_id = ? ORDER BY at DESC, e.id DESC LIMIT 200`, id),
+    db.all(`SELECT t.*, r.code route_code FROM transactions t JOIN routes r ON r.id = t.route_id
+            WHERE vehicle_id = ? ORDER BY created_at DESC LIMIT 200`, id),
+    db.all(`SELECT i.*, u.full_name inspector_name, r.code observed_route_code FROM inspections i
+            JOIN users u ON u.id = i.inspector_id LEFT JOIN routes r ON r.id = i.observed_route_id
+            WHERE vehicle_id = ? ORDER BY at DESC LIMIT 100`, id),
+    listChangeRequests(ctx, { vehicle_id: id }),
+    db.all('SELECT * FROM exit_attempts WHERE vehicle_id = ? ORDER BY at DESC LIMIT 50', id),
+    db.one(`SELECT COUNT(*) exits, COALESCE(SUM(effective_amount),0) revenue, COUNT(DISTINCT local_date) service_days
+            FROM transactions WHERE vehicle_id = ? AND status != 'voided'`, id)
+  ]);
   return {
-    vehicle,
-    events: plainAll(db.prepare(`SELECT e.*, u.full_name actor_name FROM vehicle_events e LEFT JOIN users u ON u.id = e.actor_id
-                                 WHERE vehicle_id = ? ORDER BY at DESC, e.id DESC LIMIT 200`).all(id)),
-    transactions: plainAll(db.prepare(`SELECT t.*, r.code route_code FROM transactions t JOIN routes r ON r.id = t.route_id
-                                       WHERE vehicle_id = ? ORDER BY created_at DESC LIMIT 200`).all(id)),
-    inspections: plainAll(db.prepare(`SELECT i.*, u.full_name inspector_name, r.code observed_route_code FROM inspections i
-                                      JOIN users u ON u.id = i.inspector_id LEFT JOIN routes r ON r.id = i.observed_route_id
-                                      WHERE vehicle_id = ? ORDER BY at DESC LIMIT 100`).all(id))
-      .map((i) => ({ ...i, findings: JSON.parse(i.findings).map((f) => ({ ...f, label: FINDING_LABELS[f.code] })) })),
-    change_requests: listChangeRequests(ctx, { vehicle_id: id }),
-    blocked_attempts: plainAll(db.prepare('SELECT * FROM exit_attempts WHERE vehicle_id = ? ORDER BY at DESC LIMIT 50').all(id)),
-    stats: plain(db.prepare(`SELECT COUNT(*) exits, COALESCE(SUM(effective_amount),0) revenue,
-                               COUNT(DISTINCT local_date) service_days FROM transactions WHERE vehicle_id = ? AND status != 'voided'`).get(id))
+    vehicle, events, transactions,
+    inspections: inspections.map((i) => ({ ...i, findings: i.findings.map((f) => ({ ...f, label: FINDING_LABELS[f.code] })) })),
+    change_requests: changeRequests, blocked_attempts: blocked, stats
   };
 }
 
-export function flagUnregistered(ctx, plate, source, refId) {
-  raiseAlert(ctx, {
+export async function flagUnregistered(ctx, plate, source, refId) {
+  await raiseAlert(ctx, {
     type: 'unregistered_vehicle', severity: 'high',
     title: 'Konkolaataa hin galmoofne',
     message: `${plate}: konkolaataan sirna keessatti hin galmoofne ${source} irratti argame.`,

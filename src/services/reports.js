@@ -1,17 +1,22 @@
 // Daily / weekly / monthly / yearly reports (JSON + CSV export).
-import { plainAll } from '../db.js';
 import { isYmd, localParts, periodRange, bad } from '../util.js';
 import { analytics } from './analytics.js';
 
-export function buildReport(ctx, period, date) {
+export async function buildReport(ctx, period, date) {
   const today = localParts(ctx.clock(), ctx.tz).date;
   const d = date || today;
   if (!isYmd(d)) throw bad('VALIDATION', 'date must be YYYY-MM-DD', { field: 'date' });
   const { from, to } = periodRange(period, d);
-  const a = analytics(ctx, { from, to: to > today ? today : to });
-  const station = ctx.db.prepare("SELECT value FROM settings WHERE key = 'station_name'").get()?.value;
+  const [a, station, inspections, alerts] = await Promise.all([
+    analytics(ctx, { from, to: to > today ? today : to }),
+    ctx.db.one("SELECT value FROM settings WHERE key = 'station_name'"),
+    ctx.db.all(`SELECT i.id, i.at, i.plate, i.kind, i.observed_status, i.discrepancy_count, i.findings, u.full_name inspector_name
+        FROM inspections i JOIN users u ON u.id = i.inspector_id WHERE i.local_date BETWEEN ? AND ? ORDER BY i.at DESC`, from, to),
+    ctx.db.all(`SELECT type, severity, COUNT(*) n FROM alerts
+        WHERE (created_at AT TIME ZONE ?)::date BETWEEN ? AND ? GROUP BY type, severity`, ctx.tz, from, to)
+  ]);
   return {
-    station, period, from, to, generated_at: ctx.clock().toISOString(),
+    station: station?.value, period, from, to, generated_at: ctx.clock().toISOString(),
     totals: a.totals,
     series: a.series,
     by_route: a.by_route,
@@ -21,13 +26,10 @@ export function buildReport(ctx, period, date) {
     stopped: a.stopped,
     drops: a.drops,
     suspicious: a.suspicious,
-    inspections: plainAll(ctx.db.prepare(`SELECT i.id, i.at, i.plate, i.kind, i.observed_status, i.discrepancy_count, i.findings, u.full_name inspector_name
-        FROM inspections i JOIN users u ON u.id = i.inspector_id WHERE i.local_date BETWEEN ? AND ? ORDER BY i.at DESC`).all(from, to))
-      .map((i) => ({ ...i, findings: JSON.parse(i.findings).map((f) => f.code) })),
-    alerts: plainAll(ctx.db.prepare(`SELECT type, severity, COUNT(*) n FROM alerts WHERE substr(created_at,1,10) BETWEEN ? AND ? GROUP BY type, severity`).all(from, to))
+    inspections: inspections.map((i) => ({ ...i, findings: (i.findings || []).map((f) => f.code) })),
+    alerts
   };
 }
-
 const esc = (v) => {
   if (v == null) return '';
   const s = String(v);

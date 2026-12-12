@@ -1,9 +1,9 @@
 // End-to-end UI test: boots an isolated server with a fresh database, then
 // drives the real web interface in Chromium (Playwright) through each role.
 // Usage: npm run test:e2e   (requires Playwright + Chromium to be available)
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import pg from 'pg';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createApp } from '../src/app.js';
@@ -13,13 +13,18 @@ const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { console.error('Playwright is not installed — skipping e2e.'); process.exit(0); }
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'station-e2e-'));
+// Isolated throw-away schema in the test database.
+const DB = process.env.TEST_DATABASE_URL || 'postgres://postgres@localhost:5432/postgres';
+const schema = `e2e_${crypto.randomBytes(5).toString('hex')}`;
+const adminQuery = async (sql) => { const c = new pg.Client({ connectionString: DB }); await c.connect(); try { await c.query(sql); } finally { await c.end(); } };
+await adminQuery(`CREATE SCHEMA ${schema}`);
 const shots = process.env.E2E_SHOTS || null;
-const { app, ctx, close } = createApp({ dbPath: path.join(dir, 'e2e.db'), uploadDir: path.join(dir, 'up'), backupDir: path.join(dir, 'bk'), log: () => {} });
+const { app, ctx, init, close } = createApp({ connectionString: DB, schema, log: () => {}, noAutoAnalysis: true });
+await init();
 const PW = 'E2eTest2026';
-const mk = (u, n, r) => ctx.db.prepare(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,1,0,?)`)
-  .run(u, n, r, hashPassword(PW), new Date().toISOString());
-mk('admin', 'Bulchaa E2E', 'station_admin'); mk('officer', 'Kaffaltii E2E', 'payment_officer'); mk('inspector', 'Sakatta\'aa E2E', 'field_inspector'); mk('root', 'Sys E2E', 'system_admin');
+const mk = (u, n, r) => ctx.db.run(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,true,false,?)`,
+  u, n, r, hashPassword(PW), new Date().toISOString());
+await mk('admin', 'Bulchaa E2E', 'station_admin'); await mk('officer', 'Kaffaltii E2E', 'payment_officer'); await mk('inspector', 'Sakatta\'aa E2E', 'field_inspector'); await mk('root', 'Sys E2E', 'system_admin');
 
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -129,6 +134,13 @@ try {
     assert.ok(await A.page.$('#ch-trend svg'));
     await shot(A.page, 'admin-dashboard');
   });
+  await check('live feed: a new gate event refreshes the open dashboard (polling)', async () => {
+    await A.page.waitForSelector('#live-dot.on', { timeout: 10_000 });
+    const refreshed = A.page.waitForRequest((r) => r.url().endsWith('/api/dashboard'), { timeout: 15_000 });
+    // officer tries the same vehicle again → blocked duplicate → live event
+    await O.page.evaluate(() => fetch('/api/exits', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ plate: '3-54321 OR' }) }));
+    await refreshed;
+  });
   await check('admin approves the correction; transaction becomes "corrected"', async () => {
     await A.page.goto(`${base}/#approvals`);
     await A.page.waitForSelector('[data-adj][data-ok="1"]');
@@ -163,6 +175,13 @@ try {
     await S.page.click('#uf button.btn-primary');
     await S.page.waitForSelector('.temp-pw');
   });
+  await check('system admin downloads a full data export', async () => {
+    await S.page.goto(`${base}/#backups`);
+    const dl = S.page.waitForEvent('download');
+    await S.page.click('#bk-now');
+    assert.match((await dl).suggestedFilename(), /^export-.*\.json\.gz$/);
+    await S.page.waitForSelector('#main td .mono');
+  });
   await check('audit chain verifies in the UI', async () => {
     await S.page.goto(`${base}/#audit`);
     await S.page.click('#verify');
@@ -172,8 +191,8 @@ try {
 } finally {
   await browser.close();
   await new Promise((r) => server.close(r));
-  close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  await close();
+  await adminQuery(`DROP SCHEMA ${schema} CASCADE`);
 }
 console.log(results.join('\n'));
 const failed = results.filter((r) => r.startsWith('not ok')).length;

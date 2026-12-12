@@ -3,11 +3,7 @@
 // Historical transactions are bulk-inserted; registrations, change requests,
 // adjustments and inspections go through the real service layer (and so
 // produce real audit entries and alerts).
-import fs from 'node:fs';
-import path from 'node:path';
-import { EventEmitter } from 'node:events';
-import { fileURLToPath } from 'node:url';
-import { openDatabase, tx } from '../src/db.js';
+import { createDb, migrate } from '../src/db.js';
 import { audit } from '../src/audit.js';
 import { hashPassword } from '../src/security.js';
 import { addDays, localParts, sha256, TZ } from '../src/util.js';
@@ -15,17 +11,22 @@ import * as V from '../src/services/vehicles.js';
 import * as X from '../src/services/exits.js';
 import * as I from '../src/services/inspections.js';
 import { runAnalysis } from '../src/services/alerts.js';
-import { createBackup } from '../src/services/backup.js';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dataDir = process.env.DATA_DIR || path.join(ROOT, 'data');
-const dbPath = process.env.DB_PATH || path.join(dataDir, 'station.db');
+// Usage: DATABASE_URL=postgres://… npm run seed:demo [-- --force]
+// --force drops every table of this app in the target schema first (DESTROYS DATA).
 const force = process.argv.includes('--force');
 const DAYS = Number(process.env.SEED_DAYS || 90);
+if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is not set'); process.exit(1); }
 
-if (fs.existsSync(dbPath)) {
-  if (!force) { console.error(`Database exists at ${dbPath}. Re-run with --force to replace it.`); process.exit(1); }
-  for (const s of ['', '-wal', '-shm']) fs.rmSync(dbPath + s, { force: true });
+const db = createDb({ schema: process.env.SEED_SCHEMA, max: 4 });
+{
+  const has = await db.one("SELECT to_regclass('users') IS NOT NULL ok");
+  if (has.ok && (await db.one('SELECT COUNT(*) n FROM users')).n > 0) {
+    if (!force) { console.error('The database already has data. Re-run with --force to wipe it and load demo data.'); process.exit(1); }
+    const tables = await db.all('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()');
+    if (tables.length) await db.exec(`DROP TABLE IF EXISTS ${tables.map((t) => `"${t.tablename}"`).join(', ')} CASCADE`);
+  }
+  await migrate(db);
 }
 
 // deterministic PRNG
@@ -34,10 +35,9 @@ const rnd = () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul
 const pick = (a) => a[Math.floor(rnd() * a.length)];
 const poisson = (l) => { let L = Math.exp(-l); let k = 0; let p = 1; do { k++; p *= rnd(); } while (p > L); return k - 1; };
 
-const db = openDatabase(dbPath);
 let clockNow = new Date();
 const REAL_NOW = new Date();
-const ctx = { db, bus: new EventEmitter(), tz: TZ, clock: () => new Date(clockNow), uploadDir: path.join(dataDir, 'uploads'), backupDir: process.env.BACKUP_DIR || path.join(ROOT, 'backups') };
+const ctx = { db, tz: TZ, clock: () => new Date(clockNow) };
 const { date: TODAY, hour: NOW_HOUR, minute: NOW_MIN } = localParts(REAL_NOW, TZ);
 
 // local date + hour + minute (station time zone, UTC+3) → Date
@@ -60,12 +60,12 @@ const startDay = addDays(TODAY, -DAYS);
 clockNow = at(addDays(startDay, -30), 8);
 const U = {};
 for (const [username, full, role] of users) {
-  const r = db.prepare(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,1,0,?)`)
-    .run(username, full, role, hashPassword(DEMO_PW), clockNow.toISOString());
-  U[username] = { id: Number(r.lastInsertRowid), username, full_name: full, role };
+  const r = await db.one(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,true,false,?) RETURNING id`,
+    username, full, role, hashPassword(DEMO_PW), clockNow.toISOString());
+  U[username] = { id: r.id, username, full_name: full, role };
 }
-audit(ctx, null, 'system.seed_demo', 'system', null, { days: DAYS });
-db.prepare("UPDATE settings SET value = 'Buufata Konkolaataa Adaamaa' WHERE key = 'station_name'").run();
+await audit(ctx, null, 'system.seed_demo', 'system', null, { days: DAYS });
+await db.run("UPDATE settings SET value = 'Buufata Konkolaataa Adaamaa' WHERE key = 'station_name'");
 
 // ---------------------------------------------------------------- routes
 const routeDefs = [
@@ -77,8 +77,10 @@ const routeDefs = [
   ['ADA-MAT', 'Adaamaa – Matahaaraa', 'Adaamaa', 'Matahaaraa', 98, 95, 3]
 ];
 const admin = U.bulchaa;
-const routes = routeDefs.map(([code, name, origin, destination, distance_km, fee, e]) =>
-  V.createRoute(ctx, admin, { code, name, origin, destination, distance_km, fee, expected_trips_per_day: e }, '127.0.0.1'));
+const routes = [];
+for (const [code, name, origin, destination, distance_km, fee, e] of routeDefs) {
+  routes.push(await V.createRoute(ctx, admin, { code, name, origin, destination, distance_km, fee, expected_trips_per_day: e }, '127.0.0.1'));
+}
 
 // ---------------------------------------------------------------- vehicles
 const first = ['Abdii', 'Boruu', 'Caalaa', 'Dhaabaa', 'Fayyisaa', 'Gemechu', 'Hirphaa', 'Jaarsoo', 'Kadir', 'Leencoo', 'Margaa', 'Nagaasaa', 'Obsaa', 'Rorisaa', 'Sanyii', 'Tasfaa', 'Waaqoo', 'Yaadataa', 'Bontuu', 'Ayyaantuu', 'Galaanee', 'Iftuu'];
@@ -87,13 +89,13 @@ const nm = () => `${pick(first)} ${pick(last)}`;
 const vehicles = [];
 const perRoute = [14, 12, 10, 12, 10, 6];
 let plateNo = 10234;
-routes.forEach((r, ri) => {
+for (const [ri, r] of routes.entries()) {
   for (let i = 0; i < perRoute[ri]; i++) {
     plateNo += Math.floor(rnd() * 900) + 37;
     const regDay = rnd() < 0.9 ? addDays(startDay, -Math.floor(rnd() * 60) - 5) : addDays(TODAY, -Math.floor(rnd() * 40) - 3);
     clockNow = at(regDay, 9, Math.floor(rnd() * 50));
     const type = r.fee >= 90 ? pick(['midibus', 'bus', 'minibus']) : 'minibus';
-    const v = V.registerVehicle(ctx, admin, {
+    const v = await V.registerVehicle(ctx, admin, {
       plate: `${pick(['3', '3', '3', '2'])}-${String(plateNo).slice(-5)} OR`, owner_name: nm(), owner_phone: `09${Math.floor(10000000 + rnd() * 89999999)}`,
       driver_name: nm(), driver_phone: `09${Math.floor(10000000 + rnd() * 89999999)}`, driver_license: `OR-${Math.floor(100000 + rnd() * 899999)}`,
       vehicle_type: type, capacity: type === 'bus' ? 60 : type === 'midibus' ? 27 : 12, route_id: r.id
@@ -102,7 +104,7 @@ routes.forEach((r, ri) => {
     const rel = rnd() < 0.1 ? 0.2 + rnd() * 0.25 : 0.75 + rnd() * 0.3;
     vehicles.push({ ...v, rel, route: r, regDay });
   }
-});
+}
 
 // Behavioural scenarios
 const stoppedVehicles = vehicles.slice(3, 6).map((v, i) => ({ v, since: addDays(TODAY, -(5 + i * 4)) })); // silently stopped service
@@ -114,22 +116,22 @@ const lowOfficerFrom = addDays(TODAY, -3); // Tolosaa records few transactions r
 // approved suspension (through the real workflow)
 for (const v of suspended) {
   clockNow = at(suspendDay, 10);
-  const req = V.createChangeRequest(ctx, admin, v.id, { type: 'suspend_service', reason: 'Sakatta\'iinsa teknikaa — fiitiraa fi dhaabbii (brake) jijjiiruu' }, '127.0.0.1');
+  const req = await V.createChangeRequest(ctx, admin, v.id, { type: 'suspend_service', reason: 'Sakatta\'iinsa teknikaa — fiitiraa fi dhaabbii (brake) jijjiiruu' }, '127.0.0.1');
   clockNow = at(suspendDay, 11);
-  V.decideChangeRequest(ctx, admin, req.id, true, 'Hayyamameera — gabaasa teknikaa dhiyeessuu qaba', '127.0.0.1');
+  await V.decideChangeRequest(ctx, admin, req.id, true, 'Hayyamameera — gabaasa teknikaa dhiyeessuu qaba', '127.0.0.1');
 }
 // approved route change 30 days ago
 {
   const v = vehicles[30];
   const target = routes.find((r) => r.id !== v.route_id && r.code === 'ADA-MOJ');
   clockNow = at(addDays(TODAY, -30), 9);
-  const req = V.createChangeRequest(ctx, admin, v.id, { type: 'route_change', new_route_id: target.id, reason: 'Fedhii imaltootaa Mojoo dabalee' }, '127.0.0.1');
-  V.decideChangeRequest(ctx, admin, req.id, true, 'Mirkanaa\'e', '127.0.0.1');
+  const req = await V.createChangeRequest(ctx, admin, v.id, { type: 'route_change', new_route_id: target.id, reason: 'Fedhii imaltootaa Mojoo dabalee' }, '127.0.0.1');
+  await V.decideChangeRequest(ctx, admin, req.id, true, 'Mirkanaa\'e', '127.0.0.1');
   v.route = target;
 }
 // pending request (shows in approvals)
 clockNow = at(addDays(TODAY, -1), 15);
-V.createChangeRequest(ctx, admin, vehicles[12].id, { type: 'route_change', new_route_id: routes[2].id, reason: 'Abbaan konkolaataa kallattii Asallaa gaafate' }, '127.0.0.1');
+await V.createChangeRequest(ctx, admin, vehicles[12].id, { type: 'route_change', new_route_id: routes[2].id, reason: 'Abbaan konkolaataa kallattii Asallaa gaafate' }, '127.0.0.1');
 
 // ---------------------------------------------------------------- transactions
 const officers = [U.kaffaltii1, U.kaffaltii2, U.kaffaltii3, U.kaffaltii4];
@@ -138,13 +140,24 @@ const hwSum = hourWeights.reduce((a, b) => a + b, 0);
 const sampleHour = () => { let x = rnd() * hwSum; for (let h = 0; h < 24; h++) { x -= hourWeights[h]; if (x <= 0) return h; } return 12; };
 const weekdayFactor = [0.72, 1.05, 1, 1, 1.02, 1.12, 0.95]; // Sun..Sat
 
-const insTx = db.prepare(`INSERT INTO transactions(tx_no,vehicle_id,plate,route_id,amount,effective_amount,officer_id,officer_name,created_at,local_date,local_hour,idempotency_key,status,receipt_hash)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL,'completed',?)`);
-const insEntry = db.prepare('INSERT INTO entries(vehicle_id,plate,recorded_by,at,local_date) VALUES (?,?,?,?,?)');
-const insAttempt = db.prepare('INSERT INTO exit_attempts(plate,vehicle_id,officer_id,reason,at,local_date) VALUES (?,?,?,?,?,?)');
+// Buffered multi-row inserts (one round trip per ~500 rows — Neon is remote).
+function bulk(t, table, cols) {
+  let rows = [];
+  const flush = async () => {
+    if (!rows.length) return;
+    const ph = rows.map((r, i) => `(${r.map((_, j) => `$${i * cols.length + j + 1}`).join(',')})`).join(',');
+    await t.query(`INSERT INTO ${table}(${cols.join(',')}) VALUES ${ph}`, rows.flat());
+    rows = [];
+  };
+  return { add: async (...r) => { rows.push(r); if (rows.length >= 500) await flush(); }, flush };
+}
 let total = 0;
 
-tx(db, () => {
+await db.tx(async (t) => {
+  const insTx = bulk(t, 'transactions', ['tx_no', 'vehicle_id', 'plate', 'route_id', 'amount', 'effective_amount', 'officer_id', 'officer_name', 'created_at', 'local_date', 'local_hour', 'status', 'receipt_hash']);
+  const insEntry = bulk(t, 'entries', ['vehicle_id', 'plate', 'recorded_by', 'at', 'local_date']);
+  const insAttempt = bulk(t, 'exit_attempts', ['plate', 'vehicle_id', 'officer_id', 'reason', 'at', 'local_date']);
+  const counters = [];
   for (let d = startDay; d <= TODAY; d = addDays(d, 1)) {
     const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
     const dayFactor = weekdayFactor[wd] * (d === dipDay ? 0.45 : 1);
@@ -177,45 +190,50 @@ tx(db, () => {
       const when = at(d, e.h, e.m);
       const txNo = `EX-${d.replaceAll('-', '')}-${String(seq).padStart(5, '0')}`;
       const amount = e.v.route.fee;
-      insTx.run(txNo, e.v.id, e.v.plate, e.v.route.id, amount, amount, off.id, off.full_name, when.toISOString(), d, e.h,
+      await insTx.add(txNo, e.v.id, e.v.plate, e.v.route.id, amount, amount, off.id, off.full_name, when.toISOString(), d, e.h, 'completed',
         sha256([txNo, e.v.id, e.v.plate, e.v.route.id, amount, off.id, when.toISOString()].join('|')));
       total++;
       if (rnd() < 0.85) {
         const ein = new Date(when.getTime() - (20 + rnd() * 70) * 60000);
-        insEntry.run(e.v.id, e.v.plate, off.id, ein.toISOString(), localParts(ein, TZ).date);
+        await insEntry.add(e.v.id, e.v.plate, off.id, ein.toISOString(), localParts(ein, TZ).date);
       }
     }
+    if (seq) counters.push([d, seq]);
     // blocked attempts
-    if (rnd() < 0.35) { const w = at(d, 7 + Math.floor(rnd() * 10), Math.floor(rnd() * 59)); insAttempt.run(`${pick(['3', '2'])}-${Math.floor(10000 + rnd() * 89999)} AA`, null, pick(officers).id, 'unregistered', w.toISOString(), d); }
-    if (rnd() < 0.25) { const v = pick(vehicles); const w = at(d, 8 + Math.floor(rnd() * 9), Math.floor(rnd() * 59)); insAttempt.run(v.plate, v.id, pick(officers).id, 'duplicate', w.toISOString(), d); }
+    if (rnd() < 0.35) { const w = at(d, 7 + Math.floor(rnd() * 10), Math.floor(rnd() * 59)); await insAttempt.add(`${pick(['3', '2'])}-${Math.floor(10000 + rnd() * 89999)} AA`, null, pick(officers).id, 'unregistered', w.toISOString(), d); }
+    if (rnd() < 0.25) { const v = pick(vehicles); const w = at(d, 8 + Math.floor(rnd() * 9), Math.floor(rnd() * 59)); await insAttempt.add(v.plate, v.id, pick(officers).id, 'duplicate', w.toISOString(), d); }
   }
-  audit(ctx, null, 'system.seed_transactions', 'transaction', null, { count: total });
+  await insTx.flush(); await insEntry.flush(); await insAttempt.flush();
+  // keep the daily receipt counter in step so new exits continue the numbering
+  for (const [d, n] of counters) await t.run('INSERT INTO daily_counters(local_date, n) VALUES (?, ?) ON CONFLICT (local_date) DO UPDATE SET n = EXCLUDED.n', d, n);
+  await audit({ ...ctx, db: t }, null, 'system.seed_transactions', 'transaction', null, { count: total });
 });
 
 // ---------------------------------------------------------------- adjustments (real workflow)
-const someTx = db.prepare(`SELECT id, officer_id, effective_amount, created_at FROM transactions WHERE local_date BETWEEN ? AND ? ORDER BY RANDOM() LIMIT 1`);
+const someTx = { get: (a, b) => db.one(`SELECT id, officer_id, effective_amount, created_at FROM transactions WHERE local_date BETWEEN ? AND ?
+                                         ORDER BY md5(id::text || ?) LIMIT 1`, a, b, String(Math.floor(rnd() * 1e9))) };
 const officerById = Object.fromEntries(officers.map((o) => [o.id, o]));
 for (let i = 0; i < 16; i++) {
   const d = addDays(TODAY, -Math.floor(rnd() * 40) - 1);
-  const t = someTx.get(d, d);
+  const t = await someTx.get(d, d);
   if (!t) continue;
   const off = officerById[t.officer_id];
   clockNow = new Date(Date.parse(t.created_at) + 15 * 60000);
   const isVoid = rnd() < 0.55;
   try {
-    const a = X.requestAdjustment(ctx, off, t.id, isVoid
+    const a = await X.requestAdjustment(ctx, off, t.id, isVoid
       ? { type: 'void', reason: pick(['Konkolaataan osoo hin ba\'in galmaa\'e', 'Lakkoofsa gabatee dogoggoraan galchame', 'Konkolaataan deebi\'ee buufata seene']) }
       : { type: 'correct', new_amount: Math.round(t.effective_amount * 0.5), reason: 'Imala walakkaa — kaffaltii walakkaa' }, '127.0.0.1');
     clockNow = new Date(clockNow.getTime() + 90 * 60000);
-    X.decideAdjustment(ctx, admin, a.id, rnd() < 0.8, 'Ragaa ilaalameera', '127.0.0.1');
+    await X.decideAdjustment(ctx, admin, a.id, rnd() < 0.8, 'Ragaa ilaalameera', '127.0.0.1');
   } catch { /* skip collisions */ }
 }
 // two pending requests today
 for (const off of [U.kaffaltii1, U.kaffaltii2]) {
-  const t = db.prepare('SELECT id, created_at FROM transactions WHERE officer_id = ? ORDER BY created_at DESC LIMIT 1').get(off.id);
+  const t = await db.one('SELECT id, created_at FROM transactions WHERE officer_id = ? ORDER BY created_at DESC LIMIT 1', off.id);
   if (!t) continue;
   clockNow = new Date(Math.min(REAL_NOW.getTime(), Date.parse(t.created_at) + 10 * 60000));
-  X.requestAdjustment(ctx, off, t.id, { type: 'void', reason: 'Konkolaataan karra irraa deebi\'e — imala hin jalqabne' }, '127.0.0.1');
+  await X.requestAdjustment(ctx, off, t.id, { type: 'void', reason: 'Konkolaataan karra irraa deebi\'e — imala hin jalqabne' }, '127.0.0.1');
 }
 
 // ---------------------------------------------------------------- inspections (real workflow)
@@ -249,23 +267,22 @@ for (let i = 0; i < 45; i++) {
   body.gps_accuracy = Math.round(5 + rnd() * 25);
   body.location_text = pick(places);
   const who = rnd() < 0.15 ? admin : pick(inspectors);
-  try { I.createInspection(ctx, who, body, '127.0.0.1'); } catch (e) { console.warn('inspection skipped:', e.message); }
+  try { await I.createInspection(ctx, who, body, '127.0.0.1'); } catch (e) { console.warn('inspection skipped:', e.message); }
 }
 
-// ---------------------------------------------------------------- analysis, backup
+// ---------------------------------------------------------------- analysis
 clockNow = REAL_NOW;
-for (let k = 6; k >= 1; k--) { clockNow = new Date(REAL_NOW.getTime() - k * 86400000); runAnalysis(ctx); }
+for (let k = 6; k >= 1; k--) { clockNow = new Date(REAL_NOW.getTime() - k * 86400000); await runAnalysis(ctx); }
 clockNow = REAL_NOW;
-const raised = runAnalysis(ctx);
+const raised = await runAnalysis(ctx);
 // acknowledge older alerts so the open list reflects current issues
-db.prepare('UPDATE alerts SET ack_by = ?, ack_at = ? WHERE created_at < ?').run(admin.id, REAL_NOW.toISOString(), addDays(TODAY, -7));
-try { createBackup(ctx, null, 'auto'); } catch (e) { console.warn('backup skipped:', e.message); }
+await db.run('UPDATE alerts SET ack_by = ?, ack_at = ? WHERE created_at < ?', admin.id, REAL_NOW.toISOString(), addDays(TODAY, -7));
+await db.run("INSERT INTO meta(key, value) VALUES ('last_analysis_at', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", REAL_NOW.toISOString());
 
-const counts = db.prepare(`SELECT (SELECT COUNT(*) FROM vehicles) v, (SELECT COUNT(*) FROM transactions) t, (SELECT COUNT(*) FROM inspections) i,
-  (SELECT COUNT(*) FROM alerts) a, (SELECT COUNT(*) FROM audit_log) l`).get();
-console.log(`\nDemo data ready in ${dbPath}`);
+const counts = await db.one(`SELECT (SELECT COUNT(*) FROM vehicles) v, (SELECT COUNT(*) FROM transactions) t, (SELECT COUNT(*) FROM inspections) i,
+  (SELECT COUNT(*) FROM alerts) a, (SELECT COUNT(*) FROM audit_log) l`);
+console.log('\nDemo data loaded.');
 console.log(`  vehicles ${counts.v} · transactions ${counts.t} · inspections ${counts.i} · alerts ${counts.a} (${raised.length} new now) · audit entries ${counts.l}`);
 console.log(`\nDemo accounts (password for all: ${DEMO_PW}):`);
 for (const [u, n, r] of users) console.log(`  ${u.padEnd(12)} ${r.padEnd(16)} ${n}`);
-console.log('\nStart the server with: npm start\n');
-db.close();
+await db.close();

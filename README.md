@@ -3,31 +3,75 @@
 Sirna guutuu (web, responsive, mobile-friendly) bulchiinsa buufata konkolaataa mootummaa:
 galmee konkolaataa, kaffaltii fi eeyyama ba'umsaa (**APPROVE EXIT** button tokkoon),
 sakatta'iinsa dirree fi tasaa, daashboordii yeroo qabatamaa, xiinxala galii, gabaasa,
-beeksisa, audit trail fi backup. Afaan ijoon **Afaan Oromoo** (English ni jira).
+beeksisa, audit trail fi backup. **Vercel + Neon PostgreSQL** irratti hojjeta. Afaan ijoon **Afaan Oromoo** (English ni jira).
 
 *A complete government vehicle-station management system. Afaan Oromoo is the primary
 UI language; English is available from the language switch.*
 
 ---
 
-## Jalqabuu / Quick start
+## Deployment: Vercel + Neon PostgreSQL
 
-Node.js **22.13+** barbaachisa (SQLite Node keessatti ijaarameera — database server dabalataa hin barbaachisu).
+Sirni kun **Vercel** (serverless) fi **Neon PostgreSQL** irratti hojjeta. SQLite hin fayyadamu.
+
+| Kutaa | Bakka |
+|---|---|
+| Frontend (`public/`) | Vercel CDN |
+| API (`api/index.js` → Express `src/app.js`) | Vercel Function (`/api/*`) |
+| Database | Neon PostgreSQL (`DATABASE_URL`) |
+| Xiinxala / qulqulleessuu guyyaa guyyaan | Vercel Cron → `/api/cron/daily` |
+
+**1. Neon:** Project uumi → *Connection string* (**pooled**, `-pooler` jedhu) garagalchi.
+
+**2. Vercel → Project → Settings → Environment Variables:**
+
+| Variable | Barbaachisaa | |
+|---|---|---|
+| `DATABASE_URL` | ✔ | Neon pooled connection string (`postgres://…-pooler…/neondb?sslmode=require`) |
+| `ADMIN_PASSWORD` | ✔ | jecha icciitii jalqabaa `sysadmin` (seensa jalqabaatti jijjiiramuu qaba) |
+| `CRON_SECRET` | ✔ | iccitii dheeraa random; Vercel Cron ofumaan `Authorization: Bearer …` erga |
+| `STATION_TZ` | – | default `Africa/Addis_Ababa` |
+| `PG_POOL_MAX` | – | default `3` Vercel irratti |
+
+Neon integration Vercel keessaa yoo fayyadamte, `DATABASE_URL` ofumaan galma'a.
+
+**3. Deploy:** GitHub repo Vercel irratti walitti hidhi (Framework preset: *Other*). `vercel.json` qindaa'ina hunda qaba:
+build yeroo `npm run db:migrate` schema uuma/haaromsa; `public/` CDN irraa; `/api/*` gara function tokkootti.
+Schema-n request jalqabaa irrattis ofumaan mirkanaa'a (idempotent, advisory lock).
+
+**4.** `https://<project>.vercel.app` bani → `sysadmin` + `ADMIN_PASSWORD` → jecha haaraa → fayyadamtoota uumi.
+
+### Serverless irratti maaltu jijjiirame
+- **Yeroo qabatamaa:** taateewwan (ba'umsa, akeekkachiisa, sakatta'iinsa…) gabatee `live_events` keessatti kuufamu;
+  browser-n `/api/live?after=<id>` sekondii 4 4n ilaala (tab dhokatee yoo jiraate 20). Instance hundaa irratti hojjeta.
+- **Xiinxala ofumaan:** daashboordiin yoo banamu, `analysis_interval_minutes` keessatti yeroo tokko qofa (claim atomic)
+  ni gaggeeffama; Vercel Cron guyyaatti (21:15 UTC = 00:15 Finfinnee) xiinxala, qulqulleessa session fi `live_events` hojjeta.
+- **Suuraa sakatta'iinsaa:** disk dhaabbataa waan hin jirreef PostgreSQL (`inspection_photos`, bytea) keessatti kuufama.
+- **Backup:** Neon **point-in-time restore** (history) ofumaan; dabalataan System Admin **Backup → Daataa guutuu buusi**
+  irraa export guutuu (JSON gzip, snapshot tokko) buusuu danda'a. Export hundi galmaa'a, audit trail keessa jira.
+
+## Misooma naannoo / Local development
+
+PostgreSQL (16+) naannoo ykn Neon branch tokko fayyadami.
 
 ```bash
 npm install
 ```
 
 ```bash
-npm run seed:demo        # data agarsiisaa guyyoota 90 (dirqama miti / optional)
+export DATABASE_URL=postgres://postgres@localhost:5432/postgres
 ```
 
 ```bash
-npm start                # http://localhost:3000
+npm run seed:demo        # data agarsiisaa guyyoota 90 (dirqama miti) — `-- --force` database ni haqa!
 ```
 
-Seed malee yoo jalqabde, herregni `sysadmin` ofumaan uumama; jechi icciitii isaa console irratti
-maxxanfama (ykn `ADMIN_PASSWORD` environment variable fayyadami) fi seensa jalqabaa irratti jijjiiramuu qaba.
+```bash
+npm start                # http://localhost:3000 (schema ofumaan uumama)
+```
+
+Seed malee yoo jalqabde, herregni `sysadmin` ofumaan uumama; `ADMIN_PASSWORD` yoo hin kennamne jechi icciitii
+console irratti maxxanfama, seensa jalqabaa irratti jijjiiramuu qaba.
 
 **Herrega agarsiisaa (demo)** — jechi icciitii hundaaf: `Buufata2026`
 
@@ -38,16 +82,19 @@ maxxanfama (ykn `ADMIN_PASSWORD` environment variable fayyadami) fi seensa jalqa
 | `sakattaa1`, `sakattaa2` | Sakatta'aa Dirree (Field Inspector) |
 | `sysadmin` | System Administrator |
 
-> Herregoonni demo kun qormaataaf qofa. Production keessatti `npm run seed:demo` hin fayyadamin.
+> Herregoonni demo kun qormaataaf qofa. Database production irratti `npm run seed:demo` hin fayyadamin.
 
 ## Qormaata / Testing
 
+Qormaanni PostgreSQL barbaada (`TEST_DATABASE_URL`, default `postgres://postgres@localhost:5432/postgres`).
+Qormaata tokko tokkoon schema adda (`t_xxxx`) uumee booda haqa — data jiru hin tuqu.
+
 ```bash
-npm test                 # API, business rules, RBAC, security (67 tests)
+npm test                 # API, business rules, RBAC, security, live feed, cron (69 tests)
 ```
 
 ```bash
-npm run test:e2e         # browser end-to-end (Playwright + Chromium) — 19 checks
+npm run test:e2e         # browser end-to-end (Playwright + Chromium) — 21 checks
 ```
 
 ---
@@ -81,7 +128,7 @@ konkolaataa hin galmoofne, kallattii hayyamameen ala, osoo dhaabbatee hojii irra
 Bulchaan yoo galmeesse "sakatta'iinsa tasaa" jedhamee kuufama.
 
 ### Daashboordii, xiinxala, gabaasa
-Daashboordiin SSE (Server-Sent Events) fayyadamee yeroo qabatamaatti haaromfama. Lakkoofsi hundi database irraa
+Daashboordiin feed taateewwanii (`/api/live`, polling) fayyadamee yeroo qabatamaatti haaromfama. Lakkoofsi hundi database irraa
 herregama. Galiin eegamu = konkolaataa hojii irra jiru × kaffaltii kallattii × imala eegamu guyyaatti; har'aaf
 akkaataa seenaa sa'aatii hojii (fedhii imaltootaa) irratti hanga ammaatti eegamutti qoodama.
 Xiinxala: guyyaa-guyyaa, eegamu vs dhugaa, kallattii (indeksii fedhii), konkolaataa, hojjetaa kaffaltii,
@@ -91,7 +138,7 @@ Gabaasa guyyaa/torbee/ji'aa/waggaa — print fi CSV.
 ### Beeksisa ofumaan (alerts)
 Galii gadi bu'u (sa'aatii walfakkaataa guyyoota 7 wajjin), hojjetaa transaction xiqqaa galmeessu (hiriyoota fi seenaa isaa wajjin),
 konkolaataa guyyoota N tajaajila hin kennine, transaction irra deddeebi'amu, gaaffii/mirkaneessa sirreeffamaa,
-kallattii ala socho'uu, garaagarummaa sakatta'iinsaa, konkolaataa hin galmoofne. Xiinxalli yeroo yeroon (`analysis_interval_minutes`) ofumaan gaggeeffama.
+kallattii ala socho'uu, garaagarummaa sakatta'iinsaa, konkolaataa hin galmoofne. Xiinxalli yeroo yeroon (`analysis_interval_minutes`, daashboordii/feed irraa) fi guyyaatti Vercel Cron-n ofumaan gaggeeffama.
 
 ---
 
@@ -105,51 +152,57 @@ kallattii ala socho'uu, garaagarummaa sakatta'iinsaa, konkolaataa hin galmoofne.
 | Konkolaataa, kallattii, hayyama jijjiiramaa | ✔ | ilaaluu | ilaaluu | – |
 | Sakatta'iinsa | tasaa | – | dirree (kan ofii ilaala) | – |
 | Daashboordii, xiinxala, gabaasa, akeekkachiisa | ✔ | – | – | – |
-| Fayyadamtoota, qindaa'ina, backup | – | – | – | ✔ |
+| Fayyadamtoota, qindaa'ina, export daataa | – | – | – | ✔ |
 | Audit trail | ✔ | – | – | ✔ |
 
 Hayyamni API endpoint hunda irratti server irratti mirkanaa'a (`src/security.js` → `PERMISSIONS`).
 
 ## Nageenya / Security
 - Jecha icciitii: scrypt + salt; imaammata jecha icciitii; jecha yeroo seensa jalqabaatti jijjiiruun dirqama.
-- Session: token random, database keessatti hash qofa; cookie `HttpOnly`, `SameSite=Strict` (`COOKIE_SECURE=1` → `Secure`); umurii fi idle timeout.
+- Session: token random, database keessatti hash qofa; cookie `HttpOnly`, `SameSite=Strict`, Vercel/HTTPS irratti `Secure`; umurii fi idle timeout.
 - Herrega cufuu yaalii dogoggoraa booda; login rate-limit; CSRF header; CSP fi security headers.
 - Audit trail: append-only, **hash-chained** (jijjiiramni ni beekama — *Audit Trail → mirkaneessi*).
-- Database triggers: transaction haquu/jijjiiruu, audit haquu, route/status hayyama malee jijjiiruu ni dhorku.
-- Suuraan: gosa (magic bytes) fi hamma ni mirkanaa'a; authenticated route qofaan dhiyaata.
-- Backup: `VACUUM INTO` ofumaan (`backup_interval_hours`), `backup_retention` hanga kuufamu; System Admin download gochuu danda'a.
+- PostgreSQL triggers (plpgsql): transaction haquu/jijjiiruu/`TRUNCATE`, audit haquu, route/status hayyama malee jijjiiruu ni dhorku.
+- Concurrency: ba'umsi `SELECT … FOR UPDATE` (row lock) fi unique index-n transaction lama akka hin uumamne eega.
+- Suuraan: gosa (magic bytes) fi hamma (3 MB) ni mirkanaa'a; authenticated route qofaan dhiyaata.
+- Cron endpoint `CRON_SECRET` malee hin banamu. Neon wajjin TLS (`sslmode=require`).
+- Backup: Neon point-in-time restore + export JSON guutuu (System Admin).
 
 ## Qindaa'ina / Configuration
 
 | Variable | Default | |
 |---|---|---|
-| `PORT` / `HOST` | `3000` / `0.0.0.0` | |
-| `DB_PATH` | `data/station.db` | SQLite file |
-| `DATA_DIR` | `data/` | uploads (suuraa) |
-| `BACKUP_DIR` | `backups/` | |
-| `STATION_TZ` | `Africa/Addis_Ababa` | guyyaa/sa'aatii herreguuf |
+| `DATABASE_URL` | – | **barbaachisaa** — PostgreSQL / Neon connection string |
 | `ADMIN_PASSWORD` | random | jecha jalqabaa `sysadmin` |
-| `COOKIE_SECURE` | – | `1` yoo HTTPS duuba jiraate |
-| `TRUST_PROXY` | – | reverse proxy duuba (e.g. `1`) |
+| `CRON_SECRET` | – | `/api/cron/daily` eeguuf (Vercel Cron) |
+| `STATION_TZ` | `Africa/Addis_Ababa` | guyyaa/sa'aatii herreguuf |
+| `PG_POOL_MAX` | `3` (Vercel) / `10` | hamma pool connection |
+| `PG_SCHEMA` | – | schema biraa (naannoo qofa; Neon pooler hin deeggaru) |
+| `PORT` / `HOST` | `3000` / `0.0.0.0` | `npm start` qofaaf |
+| `TEST_DATABASE_URL` | localhost | qormaataaf |
 
-Qindaa'inni hojii (daqiiqaa dhorkaa ba'umsa lammataa, daangaa akeekkachiisaa, sa'aatii hojii, session, backup)
+Qindaa'inni hojii (daqiiqaa dhorkaa ba'umsa lammataa, daangaa akeekkachiisaa, sa'aatii hojii, session)
 UI keessaa **Qindaa'ina** (System Admin) irraa jijjiirama.
 
-Production: HTTPS duuba (nginx/Caddy) fiigsi, `COOKIE_SECURE=1`, `TRUST_PROXY=1`, `backups/` bakka biraatti garagalchi.
+Vercel malee (server dhaabbataa): `npm start` HTTPS duuba fiigsi, `COOKIE_SECURE=1`, `TRUST_PROXY=1`.
 
 ## Caasaa / Structure
 
 ```
+api/index.js               Vercel function entry (exports the Express app)
+vercel.json                build (migrate), rewrites, cron
 src/
-  app.js, server.js        Express app, schedulers (analysis, backups)
-  db.js                    schema, integrity triggers, default settings
+  app.js                   Express app factory (lazy migrate + bootstrap)
+  server.js                local / self-hosted server (timer-based analysis)
+  db.js                    PostgreSQL pool, schema, plpgsql integrity triggers, settings
+  live.js                  live event feed (Postgres table, polled by the browser)
   security.js              auth, sessions, RBAC permission matrix, headers
-  audit.js                 hash-chained audit trail
-  services/                exits, vehicles, inspections, analytics, alerts, reports, backup
-  routes/                  REST API (auth, admin, operations, insights + SSE stream)
+  audit.js                 hash-chained audit trail (advisory-lock serialised)
+  services/                exits, vehicles, inspections, analytics, alerts, reports, backup (export)
+  routes/                  REST API (auth, admin, operations, insights, live, cron)
 public/                    SPA (vanilla JS modules, no build step), Afaan Oromoo + English
-scripts/seed-demo.js       demo data · scripts/e2e.js  browser end-to-end test
-test/                      node:test API suite
+scripts/                   migrate.js · seed-demo.js · e2e.js
+test/                      node:test API suite (isolated schema per suite)
 ```
 
 Hubachiisa: Sirni kun queue management fi online payment **hin qabu** (akka ulaagaatti).

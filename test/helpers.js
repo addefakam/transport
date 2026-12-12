@@ -1,24 +1,34 @@
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import crypto from 'node:crypto';
+import pg from 'pg';
 import { createApp } from '../src/app.js';
 import { hashPassword } from '../src/security.js';
 
 export const PW = 'Passw0rd!x';
 
 /** Boot an isolated app instance with a controllable clock. */
+export const TEST_DB = process.env.TEST_DATABASE_URL || 'postgres://postgres@localhost:5432/postgres';
+
+/** Each boot gets its own throw-away Postgres schema. */
+async function withAdmin(fn) {
+  const c = new pg.Client({ connectionString: TEST_DB });
+  await c.connect();
+  try { return await fn(c); } finally { await c.end(); }
+}
+
 export async function boot({ start = '2026-06-10T07:00:00Z' } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'station-test-'));
+  const schema = `t_${crypto.randomBytes(6).toString('hex')}`;
+  await withAdmin((c) => c.query(`CREATE SCHEMA ${schema}`));
   let now = new Date(start);
   const clock = () => new Date(now);
-  const { app, ctx, close } = createApp({ dbPath: ':memory:', clock, uploadDir: path.join(dir, 'up'), backupDir: path.join(dir, 'bk'), log: () => {} });
+  const { app, ctx, init, close } = createApp({ connectionString: TEST_DB, schema, clock, log: () => {}, noAutoAnalysis: true, poolMax: 5 });
+  await init();
   const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  const mkUser = (username, role, full_name = username, mustChange = 0) => {
-    const r = ctx.db.prepare(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at)
-                              VALUES (?,?,?,?,1,?,?)`).run(username, full_name, role, hashPassword(PW), mustChange, clock().toISOString());
-    return Number(r.lastInsertRowid);
+  const mkUser = async (username, role, full_name = username, mustChange = false) => {
+    const r = await ctx.db.one(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at)
+                                VALUES (?,?,?,?,true,?,?) RETURNING id`, username, full_name, role, hashPassword(PW), !!mustChange, clock().toISOString());
+    return r.id;
   };
 
   const client = () => {
@@ -50,7 +60,8 @@ export async function boot({ start = '2026-06-10T07:00:00Z' } = {}) {
     ctx, base, client, as, mkUser,
     setNow: (iso) => { now = new Date(iso); },
     advance: (ms) => { now = new Date(now.getTime() + ms); },
-    close: async () => { await new Promise((r) => server.close(r)); server.closeAllConnections?.(); close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    close: async () => { await new Promise((r) => server.close(r)); server.closeAllConnections?.(); await close();
+      if (!process.env.KEEP_TEST_SCHEMA) await withAdmin((c) => c.query(`DROP SCHEMA ${schema} CASCADE`)); }
   };
 }
 
@@ -58,12 +69,12 @@ export async function boot({ start = '2026-06-10T07:00:00Z' } = {}) {
 export async function fixture(opts) {
   const t = await boot(opts);
   t.ids = {
-    sys: t.mkUser('sys', 'system_admin', 'Sys Admin'),
-    admin: t.mkUser('admin', 'station_admin', 'Bulchaa Buufataa'),
-    admin2: t.mkUser('admin2', 'station_admin', 'Bulchaa Lammaffaa'),
-    off1: t.mkUser('off1', 'payment_officer', 'Caaltuu Kaffaltii'),
-    off2: t.mkUser('off2', 'payment_officer', 'Gammachuu Kaffaltii'),
-    insp: t.mkUser('insp', 'field_inspector', 'Lammii Sakatta\'aa')
+    sys: await t.mkUser('sys', 'system_admin', 'Sys Admin'),
+    admin: await t.mkUser('admin', 'station_admin', 'Bulchaa Buufataa'),
+    admin2: await t.mkUser('admin2', 'station_admin', 'Bulchaa Lammaffaa'),
+    off1: await t.mkUser('off1', 'payment_officer', 'Caaltuu Kaffaltii'),
+    off2: await t.mkUser('off2', 'payment_officer', 'Gammachuu Kaffaltii'),
+    insp: await t.mkUser('insp', 'field_inspector', 'Lammii Sakatta\'aa')
   };
   t.admin = await t.as('admin');
   t.off1 = await t.as('off1');

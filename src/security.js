@@ -2,7 +2,6 @@
 // hashes), Role-Based Access Control and request hardening.
 import crypto from 'node:crypto';
 import { AppError, forbidden, sha256, settingNum } from './util.js';
-import { plain } from './db.js';
 
 export const ROLES = ['station_admin', 'payment_officer', 'field_inspector', 'system_admin'];
 
@@ -69,15 +68,15 @@ export function validatePasswordPolicy(pw) {
 // ------------------------------------------------------------------ sessions
 export const COOKIE = 'sid';
 
-export function createSession(ctx, user, req) {
+export async function createSession(ctx, user, req) {
   const token = crypto.randomBytes(32).toString('base64url');
   const now = ctx.clock();
-  const hours = settingNum(ctx.db, 'session_hours', 12);
+  const hours = await settingNum(ctx.db, 'session_hours', 12);
   const expires = new Date(now.getTime() + hours * 3600_000);
-  ctx.db.prepare(`INSERT INTO sessions(token_hash,user_id,created_at,expires_at,last_seen_at,ip,user_agent)
-                  VALUES (?,?,?,?,?,?,?)`)
-    .run(sha256(token), user.id, now.toISOString(), expires.toISOString(), now.toISOString(),
-      req.ip || null, String(req.headers['user-agent'] || '').slice(0, 200));
+  await ctx.db.run(`INSERT INTO sessions(token_hash,user_id,created_at,expires_at,last_seen_at,ip,user_agent)
+                    VALUES (?,?,?,?,?,?,?)`,
+  sha256(token), user.id, now.toISOString(), expires.toISOString(), now.toISOString(),
+  req.ip || null, String(req.headers['user-agent'] || '').slice(0, 200));
   return { token, expires };
 }
 
@@ -98,24 +97,26 @@ export function clearCookie(secure) {
 }
 
 /** Resolve the logged-in user for a request (or null). */
-export function loadSession(ctx, req) {
+export async function loadSession(ctx, req) {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   if (!token) return null;
-  const s = ctx.db.prepare(`SELECT s.id sid, s.expires_at, s.last_seen_at, s.revoked, u.*
-                            FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`).get(sha256(token));
+  const s = await ctx.db.one(`SELECT s.id sid, s.expires_at, s.last_seen_at, s.revoked,
+      (SELECT value FROM settings WHERE key = 'session_idle_minutes') idle_minutes, u.*
+      FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`, sha256(token));
   if (!s || s.revoked || !s.active) return null;
   const now = ctx.clock();
-  const idleMin = settingNum(ctx.db, 'session_idle_minutes', 120);
+  const idleMin = Number(s.idle_minutes) || 120;
   if (Date.parse(s.expires_at) <= now.getTime() || now.getTime() - Date.parse(s.last_seen_at) > idleMin * 60_000) {
-    ctx.db.prepare('UPDATE sessions SET revoked = 1 WHERE id = ?').run(s.sid);
+    await ctx.db.run('UPDATE sessions SET revoked = true WHERE id = ?', s.sid);
     return null;
   }
   // Throttle last-seen writes to once a minute.
   if (now.getTime() - Date.parse(s.last_seen_at) > 60_000) {
-    ctx.db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(now.toISOString(), s.sid);
+    await ctx.db.run('UPDATE sessions SET last_seen_at = ? WHERE id = ?', now.toISOString(), s.sid);
   }
-  const user = plain(s);
+  const user = { ...s };
   delete user.password_hash;
+  delete user.idle_minutes;
   return user;
 }
 
@@ -133,10 +134,11 @@ export function publicUser(u) {
 const PW_CHANGE_ALLOWED = new Set(['/api/auth/me', '/api/auth/change-password', '/api/auth/logout']);
 
 export function authMiddleware(ctx) {
-  return (req, res, next) => {
-    req.user = loadSession(ctx, req);
-    if (req.user && req.user.must_change_password && !PW_CHANGE_ALLOWED.has(req.path) && req.path.startsWith('/api/')
-        && req.path !== '/api/auth/login') {
+  return async (req, res, next) => {
+    try { req.user = await loadSession(ctx, req); } catch (e) { return next(e); }
+    const p = (req.baseUrl || '') + req.path;
+    if (req.user && req.user.must_change_password && !PW_CHANGE_ALLOWED.has(p) && p.startsWith('/api/')
+        && p !== '/api/auth/login') {
       return next(new AppError(403, 'PASSWORD_CHANGE_REQUIRED', 'Jecha icciitii jijjiiruu qabda'));
     }
     next();

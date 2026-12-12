@@ -47,6 +47,7 @@ export async function exitPage(main) {
   const loadMine = async () => {
     const d = today();
     const r = await get(`/api/transactions?from=${d}&to=${d}&limit=8`);
+    if (!$('#my-count')) return;
     $('#my-count').textContent = fmtNum(r.total);
     $('#my-rev').textContent = fmtMoney(r.amount);
     $('#recent').innerHTML = tableHtml([

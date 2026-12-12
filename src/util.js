@@ -102,15 +102,20 @@ export function num(v, { field, required = false, min = -Infinity, max = Infinit
 export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-export function getSettings(db) {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
+export async function getSettings(db) {
+  const rows = await db.all('SELECT key, value FROM settings');
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
-export function setting(db, key, fallback) {
-  const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+export async function setting(db, key, fallback) {
+  const r = await db.one('SELECT value FROM settings WHERE key = ?', key);
   return r ? r.value : fallback;
 }
-export function settingNum(db, key, fallback) {
-  const n = Number(setting(db, key, fallback));
+export async function settingNum(db, key, fallback) {
+  const n = Number(await setting(db, key, fallback));
   return Number.isFinite(n) ? n : fallback;
+}
+/** Settings object with numeric accessor, loaded in one query. */
+export async function loadSettings(db) {
+  const s = await getSettings(db);
+  return { ...s, num: (k, fb) => { const n = Number(s[k]); return Number.isFinite(n) ? n : fb; } };
 }

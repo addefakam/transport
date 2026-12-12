@@ -1,51 +1,36 @@
-// Automatic & on-demand database backups (consistent online snapshot via VACUUM INTO).
-import fs from 'node:fs';
-import path from 'node:path';
-import { plainAll } from '../db.js';
+// Backups. Neon keeps continuous point-in-time restore history for the
+// database itself; in addition the system administrator can download a
+// complete, consistent JSON export (gzip) at any time. Each export is logged.
+import zlib from 'node:zlib';
 import { audit } from '../audit.js';
-import { settingNum, notFound } from '../util.js';
 
-export function createBackup(ctx, user = null, kind = 'manual') {
-  if (!ctx.backupDir) throw new Error('backup directory not configured');
-  fs.mkdirSync(ctx.backupDir, { recursive: true });
+// Tables exported, in dependency order. Sessions and the live feed are transient.
+export const EXPORT_TABLES = ['meta', 'settings', 'users', 'routes', 'route_fee_history', 'vehicles', 'vehicle_change_requests',
+  'vehicle_events', 'daily_counters', 'transactions', 'tx_adjustments', 'exit_attempts', 'entries', 'inspections',
+  'inspection_photos', 'alerts', 'audit_log', 'backups'];
+
+/** Build a gzip'd JSON export inside one REPEATABLE READ snapshot. */
+export async function exportDatabase(ctx, user = null, ip = null) {
   const stamp = ctx.clock().toISOString().replace(/[:.]/g, '-');
-  const file = `backup-${stamp}-${kind}.db`;
-  const full = path.join(ctx.backupDir, file);
-  ctx.db.prepare('VACUUM INTO ?').run(full);
-  const size = fs.statSync(full).size;
-  ctx.db.prepare('INSERT INTO backups(file,size,kind,created_by,created_at) VALUES (?,?,?,?,?)')
-    .run(file, size, kind, user?.id ?? null, ctx.clock().toISOString());
-  audit(ctx, user, 'backup.create', 'backup', file, { size, kind });
-  pruneBackups(ctx);
-  return { file, size };
+  const file = `export-${stamp}.json.gz`;
+  const tables = {};
+  await ctx.db.tx(async (t) => {
+    await t.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    for (const name of EXPORT_TABLES) {
+      const rows = await t.all(`SELECT * FROM ${name} ORDER BY 1`);
+      // Password hashes are kept (salted scrypt) so a restore is complete; photos are base64.
+      tables[name] = name === 'inspection_photos' ? rows.map((r) => ({ ...r, data: Buffer.from(r.data).toString('base64') })) : rows;
+    }
+  });
+  const body = JSON.stringify({ format: 'station-export', version: 1, created_at: ctx.clock().toISOString(), tables });
+  const gz = zlib.gzipSync(body);
+  await ctx.db.run('INSERT INTO backups(file,size,kind,created_by,created_at) VALUES (?,?,?,?,?)',
+    file, gz.length, 'export', user?.id ?? null, ctx.clock().toISOString());
+  await audit(ctx, user, 'backup.export', 'backup', file, { size: gz.length, rows: Object.fromEntries(Object.entries(tables).map(([k, v]) => [k, v.length])) }, ip);
+  return { file, size: gz.length, data: gz };
 }
 
-export function pruneBackups(ctx) {
-  const keep = settingNum(ctx.db, 'backup_retention', 14);
-  const rows = plainAll(ctx.db.prepare('SELECT * FROM backups ORDER BY created_at DESC').all());
-  for (const r of rows.slice(keep)) {
-    try { fs.unlinkSync(path.join(ctx.backupDir, r.file)); } catch { /* already gone */ }
-    ctx.db.prepare('DELETE FROM backups WHERE id = ?').run(r.id);
-  }
-}
-
-export function listBackups(ctx) {
-  return plainAll(ctx.db.prepare(`SELECT b.*, u.full_name created_by_name FROM backups b LEFT JOIN users u ON u.id = b.created_by
-                                  ORDER BY b.created_at DESC`).all())
-    .map((b) => ({ ...b, exists: fs.existsSync(path.join(ctx.backupDir, b.file)) }));
-}
-
-export function backupFile(ctx, file) {
-  const row = ctx.db.prepare('SELECT file FROM backups WHERE file = ?').get(String(file));
-  if (!row || !/^backup-[\w-]+\.db$/.test(row.file)) throw notFound('BACKUP_NOT_FOUND', 'Backup hin argamne');
-  return path.join(ctx.backupDir, row.file);
-}
-
-/** Runs an automatic backup if the last one is older than the configured interval. */
-export function maybeAutoBackup(ctx) {
-  const hours = settingNum(ctx.db, 'backup_interval_hours', 24);
-  if (hours <= 0) return null;
-  const last = ctx.db.prepare('SELECT MAX(created_at) at FROM backups').get().at;
-  if (last && ctx.clock().getTime() - Date.parse(last) < hours * 3600_000) return null;
-  return createBackup(ctx, null, 'auto');
+export async function listBackups(ctx) {
+  return ctx.db.all(`SELECT b.*, u.full_name created_by_name FROM backups b LEFT JOIN users u ON u.id = b.created_by
+                     ORDER BY b.created_at DESC LIMIT 200`);
 }

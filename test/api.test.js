@@ -1,15 +1,16 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, PW } from './helpers.js';
+import zlib from 'node:zlib';
 import { verifyAudit } from '../src/audit.js';
 
 describe('authentication & security', () => {
   let t;
   before(async () => { t = await fixture(); });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('rejects bad credentials and locks the account after repeated failures', async () => {
-    t.mkUser('victim', 'payment_officer');
+    await t.mkUser('victim', 'payment_officer');
     const c = t.client();
     for (let i = 0; i < 5; i++) assert.equal((await c.login('victim', 'wrong-pass1')).status, 401);
     const r = await c.login('victim', PW);
@@ -41,7 +42,7 @@ describe('authentication & security', () => {
   });
 
   test('users flagged must_change_password are restricted until they change it', async () => {
-    t.mkUser('newbie', 'payment_officer', 'Newbie', 1);
+    await t.mkUser('newbie', 'payment_officer', 'Newbie', true);
     const c = await t.as('newbie');
     assert.equal((await c.get('/api/transactions')).body.error.code, 'PASSWORD_CHANGE_REQUIRED');
     assert.equal((await c.post('/api/auth/change-password', { current_password: PW, new_password: 'short' })).status, 400);
@@ -59,7 +60,7 @@ describe('authentication & security', () => {
 describe('role-based access control', () => {
   let t;
   before(async () => { t = await fixture(); });
-  after(() => t.close());
+  after(async () => t.close());
 
   const matrix = [
     ['off1', 'GET', '/api/dashboard', 403], ['insp', 'GET', '/api/dashboard', 403], ['sys', 'GET', '/api/dashboard', 403], ['admin', 'GET', '/api/dashboard', 200],
@@ -83,7 +84,7 @@ describe('role-based access control', () => {
 describe('vehicle registration & approval-gated changes', () => {
   let t;
   before(async () => { t = await fixture(); });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('registers vehicles with normalised plates and rejects duplicates', async () => {
     const dup = await t.admin.post('/api/vehicles', { plate: '3 12345-or', owner_name: 'X', driver_name: 'Y', vehicle_type: 'minibus', route_id: t.routes[0].id });
@@ -101,8 +102,8 @@ describe('vehicle registration & approval-gated changes', () => {
     const s = await t.admin.patch(`/api/vehicles/${v.id}`, { status: 'suspended' });
     assert.equal(s.body.error.code, 'APPROVAL_REQUIRED');
     // Even a direct DB write is blocked by the integrity trigger.
-    assert.throws(() => t.ctx.db.prepare('UPDATE vehicles SET status = ? WHERE id = ?').run('suspended', v.id), /VEHICLE_CHANGE_REQUIRES_APPROVAL/);
-    assert.throws(() => t.ctx.db.prepare('DELETE FROM vehicles WHERE id = ?').run(v.id), /VEHICLE_HISTORY_PRESERVED/);
+    await assert.rejects(t.ctx.db.run('UPDATE vehicles SET status = ? WHERE id = ?', 'suspended', v.id), /VEHICLE_CHANGE_REQUIRES_APPROVAL/);
+    await assert.rejects(t.ctx.db.run('DELETE FROM vehicles WHERE id = ?', v.id), /VEHICLE_HISTORY_PRESERVED/);
   });
 
   test('details update is logged in the vehicle history', async () => {
@@ -142,7 +143,7 @@ describe('vehicle registration & approval-gated changes', () => {
 describe('APPROVE EXIT — payment & exit transaction', () => {
   let t;
   before(async () => { t = await fixture(); });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('one call by the payment officer completes payment + exit and returns a receipt', async () => {
     const r = await t.off1.post('/api/exits', { plate: '3-12345 or' });
@@ -162,7 +163,7 @@ describe('APPROVE EXIT — payment & exit transaction', () => {
     assert.equal(r.body.error.code, 'VEHICLE_NOT_REGISTERED');
     const a = await t.admin.get('/api/alerts');
     assert.ok(a.body.rows.some((x) => x.type === 'unregistered_vehicle'));
-    assert.equal(t.ctx.db.prepare("SELECT COUNT(*) n FROM exit_attempts WHERE reason='unregistered'").get().n, 1);
+    assert.equal((await t.ctx.db.one("SELECT COUNT(*) n FROM exit_attempts WHERE reason='unregistered'")).n, 1);
   });
 
   test('invalid plate is rejected', async () => {
@@ -189,7 +190,7 @@ describe('APPROVE EXIT — payment & exit transaction', () => {
     assert.equal(b.status, 200);
     assert.equal(b.body.replayed, true);
     assert.equal(a.body.transaction.id, b.body.transaction.id);
-    assert.equal(t.ctx.db.prepare('SELECT COUNT(*) n FROM transactions WHERE plate = ?').get('3-22222 OR').n, 1);
+    assert.equal((await t.ctx.db.one('SELECT COUNT(*) n FROM transactions WHERE plate = ?', '3-22222 OR')).n, 1);
   });
 
   test('concurrent double submission produces exactly one transaction', async () => {
@@ -218,10 +219,11 @@ describe('APPROVE EXIT — payment & exit transaction', () => {
   });
 
   test('completed transactions cannot be deleted or altered directly', async () => {
-    const id = t.ctx.db.prepare('SELECT id FROM transactions LIMIT 1').get().id;
-    assert.throws(() => t.ctx.db.prepare('DELETE FROM transactions WHERE id = ?').run(id), /TX_IMMUTABLE/);
-    assert.throws(() => t.ctx.db.prepare('UPDATE transactions SET amount = 1 WHERE id = ?').run(id), /TX_IMMUTABLE/);
-    assert.throws(() => t.ctx.db.prepare("UPDATE transactions SET status = 'voided' WHERE id = ?").run(id), /TX_IMMUTABLE/);
+    const { id } = await t.ctx.db.one('SELECT id FROM transactions LIMIT 1');
+    await assert.rejects(t.ctx.db.run('DELETE FROM transactions WHERE id = ?', id), /TX_IMMUTABLE/);
+    await assert.rejects(t.ctx.db.run('UPDATE transactions SET amount = 1 WHERE id = ?', id), /TX_IMMUTABLE/);
+    await assert.rejects(t.ctx.db.run("UPDATE transactions SET status = 'voided' WHERE id = ?", id), /TX_IMMUTABLE/);
+    await assert.rejects(t.ctx.db.exec('TRUNCATE transactions CASCADE'), /TX_IMMUTABLE/);
   });
 
   test('gate entry is recorded; unregistered entry is flagged', async () => {
@@ -236,7 +238,7 @@ describe('void / correction workflow', () => {
     t = await fixture();
     txId = (await t.off1.post('/api/exits', { plate: '3-12345 OR' })).body.transaction.id;
   });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('officer cannot request adjustments for another officer\'s transaction', async () => {
     const r = await t.off2.post(`/api/transactions/${txId}/adjustments`, { type: 'void', reason: 'Dogoggora galmee' });
@@ -273,16 +275,17 @@ describe('void / correction workflow', () => {
   test('every step is in the tamper-evident audit trail', async () => {
     const a = (await t.admin.get('/api/admin/audit?action=tx.adjustment')).body.rows.map((x) => x.action);
     assert.ok(a.includes('tx.adjustment.request') && a.includes('tx.adjustment.approve'));
-    assert.equal(verifyAudit(t.ctx.db).valid, true);
-    assert.throws(() => t.ctx.db.prepare('DELETE FROM audit_log').run(), /AUDIT_APPEND_ONLY/);
-    assert.throws(() => t.ctx.db.prepare("UPDATE audit_log SET action='x'").run(), /AUDIT_APPEND_ONLY/);
+    assert.equal((await verifyAudit(t.ctx.db)).valid, true);
+    await assert.rejects(t.ctx.db.run('DELETE FROM audit_log'), /AUDIT_APPEND_ONLY/);
+    await assert.rejects(t.ctx.db.run("UPDATE audit_log SET action='x'"), /AUDIT_APPEND_ONLY/);
+    await assert.rejects(t.ctx.db.exec('TRUNCATE audit_log'), /AUDIT_APPEND_ONLY/);
   });
 });
 
 describe('field inspection & surprise audit', () => {
   let t;
   before(async () => { t = await fixture({ start: '2026-06-10T09:00:00Z' }); });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('operating vehicle without a recorded exit + wrong route are flagged', async () => {
     const r = await t.insp.post('/api/inspections', {
@@ -297,6 +300,9 @@ describe('field inspection & surprise audit', () => {
     assert.ok(r.body.photo_file);
     const photo = await t.admin.get(`/api/inspections/${r.body.id}/photo`, { raw: true });
     assert.equal(photo.status, 200);
+    assert.equal(photo.headers.get('content-type'), 'image/png');
+    const bytes = Buffer.from(await photo.arrayBuffer());
+    assert.equal(bytes.subarray(1, 4).toString(), 'PNG');
     const alerts = (await t.admin.get('/api/alerts')).body.rows.map((a) => a.type);
     assert.ok(alerts.includes('route_violation') && alerts.includes('inspection_mismatch'));
   });
@@ -333,7 +339,7 @@ describe('dashboard, analytics, reports & alerts', () => {
   let t;
   before(async () => {
     t = await fixture({ start: '2026-06-01T06:00:00Z' });
-    t.ctx.db.prepare("UPDATE settings SET value = '1440' WHERE key = 'session_idle_minutes'").run();
+    await t.ctx.db.run("UPDATE settings SET value = '1440' WHERE key = 'session_idle_minutes'");
     // 7 normal days: each vehicle exits 3 times/day.
     for (let d = 0; d < 7; d++) {
       t.setNow(`2026-06-0${d + 1}T05:00:00Z`);
@@ -353,7 +359,7 @@ describe('dashboard, analytics, reports & alerts', () => {
     t.setNow('2026-06-08T11:00:00Z');
     t.admin = await t.as('admin');
   });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('dashboard shows live figures computed from stored data', async () => {
     const d = (await t.admin.get('/api/dashboard')).body;
@@ -422,7 +428,7 @@ describe('dashboard, analytics, reports & alerts', () => {
 describe('system administration', () => {
   let t;
   before(async () => { t = await fixture(); });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('creates users with temporary passwords that must be changed', async () => {
     const r = await t.sys.post('/api/admin/users', { username: 'officer9', full_name: 'Officer Nine', role: 'payment_officer' });
@@ -451,15 +457,17 @@ describe('system administration', () => {
     assert.equal(r.body.settings.exit_cooldown_minutes, '5');
   });
 
-  test('backups are created and listed', async () => {
-    const b = await t.sys.post('/api/admin/backups');
-    assert.equal(b.status, 201);
+  test('full data export downloads as gzip JSON and is logged', async () => {
+    const res = await t.sys.post('/api/admin/backups/export', {}, { raw: true });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /export-.*\.json\.gz/);
+    const data = JSON.parse(zlib.gunzipSync(Buffer.from(await res.arrayBuffer())).toString());
+    assert.equal(data.format, 'station-export');
+    assert.ok(Array.isArray(data.tables.transactions) && data.tables.vehicles.length > 0 && data.tables.audit_log.length > 0);
+    assert.equal(data.tables.sessions, undefined);
     const list = (await t.sys.get('/api/admin/backups')).body.rows;
     assert.equal(list.length, 1);
-    assert.equal(list[0].exists, true);
-    const dl = await t.sys.get(`/api/admin/backups/${list[0].file}`, { raw: true });
-    assert.equal(dl.status, 200);
-    assert.equal((await t.sys.get('/api/admin/backups/..%2F..%2Fetc%2Fpasswd', { raw: true })).status, 404);
+    assert.equal((await t.admin.post('/api/admin/backups/export', {}, { raw: true })).status, 403);
   });
 
   test('audit chain verifies', async () => {
@@ -473,14 +481,14 @@ describe('officer activity alert & time-of-day expected revenue', () => {
   let t;
   before(async () => {
     t = await fixture({ start: '2026-07-01T05:00:00Z' });
-    t.ctx.db.prepare("UPDATE settings SET value = '1' WHERE key = 'exit_cooldown_minutes'").run();
+    await t.ctx.db.run("UPDATE settings SET value = '1' WHERE key = 'exit_cooldown_minutes'");
     // Insert history directly: off1 averages 20 exits before noon for 14 days.
-    const ins = t.ctx.db.prepare(`INSERT INTO transactions(tx_no,vehicle_id,plate,route_id,amount,effective_amount,officer_id,officer_name,created_at,local_date,local_hour,status,receipt_hash)
-      VALUES (?,?,?,?,50,50,?,?,?,?,?,'completed','x')`);
+    const ins = { run: (...a) => t.ctx.db.run(`INSERT INTO transactions(tx_no,vehicle_id,plate,route_id,amount,effective_amount,officer_id,officer_name,created_at,local_date,local_hour,status,receipt_hash)
+      VALUES (?,?,?,?,50,50,?,?,?,?,?,'completed','x')`, ...a) };
     let n = 0;
     for (let d = 1; d <= 14; d++) {
       const day = `2026-06-${String(16 + d - 1).padStart(2, '0')}`;
-      for (let k = 0; k < 20; k++) ins.run(`H-${n++}`, t.vehicles[0].id, t.vehicles[0].plate, t.routes[0].id, t.ids.off1, 'Caaltuu Kaffaltii', `${day}T0${5 + (k % 4)}:00:00Z`, day, 8 + (k % 4));
+      for (let k = 0; k < 20; k++) await ins.run(`H-${n++}`, t.vehicles[0].id, t.vehicles[0].plate, t.routes[0].id, t.ids.off1, 'Caaltuu Kaffaltii', `${day}T0${5 + (k % 4)}:00:00Z`, day, 8 + (k % 4));
     }
     // Today 11:00 local (08:00Z): off1 has recorded only 2 exits.
     t.setNow('2026-07-01T04:30:00Z');
@@ -490,7 +498,7 @@ describe('officer activity alert & time-of-day expected revenue', () => {
     t.setNow('2026-07-01T08:30:00Z');
     t.admin = await t.as('admin');
   });
-  after(() => t.close());
+  after(async () => t.close());
 
   test('officer recording far fewer transactions than usual raises an alert', async () => {
     const r = (await t.admin.post('/api/analytics/run')).body.raised.map((x) => x.type);
@@ -503,5 +511,38 @@ describe('officer activity alert & time-of-day expected revenue', () => {
     assert.equal(d.hour, 11);
     assert.ok(d.revenue.expected_now > 0 && d.revenue.expected_now <= d.revenue.expected_today);
     assert.equal(d.revenue.day_share, 1);
+  });
+});
+
+describe('serverless: live feed & cron', () => {
+  let t;
+  before(async () => { t = await fixture({ start: '2026-06-10T07:00:00Z' }); });
+  after(async () => t.close());
+
+  test('live feed delivers exits to admins and only own exits to officers', async () => {
+    const a0 = (await t.admin.get('/api/live')).body.last_id;
+    const o0 = (await t.off2.get('/api/live')).body.last_id;
+    await t.off1.post('/api/exits', { plate: '3-12345 OR' });
+    const a = (await t.admin.get(`/api/live?after=${a0}`)).body;
+    assert.ok(a.events.some((e) => e.type === 'exit' && e.transaction.plate === '3-12345 OR'));
+    assert.ok(a.last_id > a0);
+    const o = (await t.off2.get(`/api/live?after=${o0}`)).body;
+    assert.equal(o.events.length, 0);
+    assert.ok(o.last_id > o0, 'cursor advances past invisible events');
+    assert.equal((await t.client().get('/api/live')).status, 401);
+  });
+
+  test('cron endpoint requires the secret', async () => {
+    const prev = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = 'test-secret-123';
+    try {
+      assert.equal((await t.client().get('/api/cron/daily')).status, 401);
+      assert.equal((await t.client().get('/api/cron/daily', { headers: { authorization: 'Bearer nope' } })).status, 401);
+      const r = await t.client().get('/api/cron/daily', { headers: { authorization: 'Bearer test-secret-123' } });
+      assert.equal(r.status, 200);
+      assert.equal(r.body.ok, true);
+    } finally {
+      if (prev === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = prev;
+    }
   });
 });

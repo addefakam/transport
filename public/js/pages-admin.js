@@ -1,4 +1,4 @@
-// System administration pages: users & roles, settings, backups, audit trail, own account.
+// System administration pages: users & roles, settings, data export, audit trail, own account.
 import { t } from './i18n.js';
 import { get, post, patch, put, html, raw, $, fmtDateTime, fmtNum, toast, errMsg, modal, formData, tableHtml, badge } from './core.js';
 import { can, session } from './app.js';
@@ -65,7 +65,6 @@ export async function settingsPage(main) {
     ['station_name', 'currency'],
     ['exit_cooldown_minutes', 'operating_start_hour', 'operating_end_hour'],
     ['idle_days_threshold', 'revenue_drop_pct', 'officer_low_pct', 'low_service_pct', 'analysis_interval_minutes'],
-    ['backup_interval_hours', 'backup_retention'],
     ['session_hours', 'session_idle_minutes', 'max_failed_logins', 'lockout_minutes']
   ];
   main.innerHTML = html`<div class="page"><div class="page-head"><h1>${t('settings_title')}</h1></div>
@@ -80,14 +79,29 @@ export async function settingsPage(main) {
 export async function backupsPage(main) {
   const load = async () => {
     const rows = (await get('/api/admin/backups')).rows;
-    main.innerHTML = html`<div class="page"><div class="page-head"><h1>${t('nav_backups')}</h1><button class="btn btn-primary" id="bk-now">${t('backup_now')}</button></div>
+    main.innerHTML = html`<div class="page"><div class="page-head"><h1>${t('nav_backups')}</h1><button class="btn btn-primary" id="bk-now">⤓ ${t('backup_now')}</button></div>
+      <div class="card"><p class="muted">${t('backup_note')}</p></div>
       <div class="card">${tableHtml([
         { label: t('time'), render: (b) => fmtDateTime(b.created_at) }, { label: t('file'), render: (b) => html`<span class="mono small">${b.file}</span>` },
-        { label: t('kind'), render: (b) => badge(b.kind, b.kind === 'auto' ? 'info' : 'neutral') }, { label: t('size'), num: true, render: (b) => `${fmtNum(b.size / 1024, 0)} KB` },
-        { label: t('user'), render: (b) => b.created_by_name || 'system' },
-        { label: '', render: (b) => (b.exists ? html`<a class="btn btn-sm btn-ghost" href="/api/admin/backups/${encodeURIComponent(b.file)}">${t('download')}</a>` : '—') }
+        { label: t('size'), num: true, render: (b) => `${fmtNum(b.size / 1024, 0)} KB` },
+        { label: t('user'), render: (b) => b.created_by_name || 'system' }
       ], rows)}</div></div>`.html;
-    $('#bk-now').addEventListener('click', async () => { try { await post('/api/admin/backups'); toast(t('saved'), 'good'); load(); } catch (err) { toast(errMsg(err), 'bad'); } });
+    $('#bk-now').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        // POST (anti-forgery header) → blob → browser download.
+        const res = await fetch('/api/admin/backups/export', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `HTTP ${res.status}`);
+        const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || 'export.json.gz';
+        const url = URL.createObjectURL(await res.blob());
+        const a = document.createElement('a');
+        a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        toast(t('saved'), 'good');
+        load();
+      } catch (err) { toast(errMsg(err), 'bad'); btn.disabled = false; }
+    });
   };
   await load();
 }

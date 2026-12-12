@@ -23,6 +23,7 @@ export async function dashboardPage(main, { onCleanup }) {
     <div id="dash-body"><div class="loading">${t('loading')}</div></div></div>`.html;
 
   const render = (d) => {
+    if (!$('#dash-body')) return; // page was left while a refresh was in flight
     const r = d.revenue;
     const collection = r.expected_now ? r.today / r.expected_now : null;
     const blocked = d.movement.blocked_today.reduce((a, b) => a + b.n, 0);
@@ -258,6 +259,7 @@ export async function alertsPage(main) {
   let status = 'open';
   const load = async () => {
     const r = await get(`/api/alerts?status=${status}&limit=300`);
+    if (!$('#al-list')) return;
     $('#al-list').innerHTML = r.rows.length ? html`<ul class="alert-list">${r.rows.map((a) => html`<li class="alert-item sev-${a.severity} ${a.ack_at ? 'acked' : ''}">
         <div class="ai-main"><div class="ai-head">${sevBadge(a.severity)} <b>${a.title}</b> <span class="muted small">${fmtDateTime(a.created_at)}</span></div>
           <p>${a.message}</p>
