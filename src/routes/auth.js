@@ -5,6 +5,7 @@ import {
   clearCookie, createSession, dummyVerify, hashPassword, parseCookies, publicUser, rateLimiter,
   requireAuth, sessionCookie, validatePasswordPolicy, verifyPassword, COOKIE
 } from '../security.js';
+import { ADMIN_USERNAME, forgetInitialPassword, initialLogin } from '../services/initial-login.js';
 
 export function authRoutes(ctx) {
   const r = Router();
@@ -41,6 +42,13 @@ export function authRoutes(ctx) {
     res.json({ user: publicUser(await ctx.db.one('SELECT * FROM users WHERE id = ?', u.id)) });
   });
 
+  // Public: starting sign-in details, only until the first password change.
+  const hintLimit = rateLimiter({ windowMs: 60_000, max: 20 });
+  r.get('/initial-login', async (req, res) => {
+    if (!hintLimit(req.ip)) throw new AppError(429, 'RATE_LIMITED', 'Yaalii baay\'eetu raawwatame. Booda yaali.');
+    res.json({ credentials: await initialLogin(ctx) });
+  });
+
   r.post('/logout', async (req, res) => {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (token) await ctx.db.run('UPDATE sessions SET revoked = true WHERE token_hash = ?', sha256(token));
@@ -63,6 +71,7 @@ export function authRoutes(ctx) {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     await ctx.db.tx(async (t) => {
       await t.run('UPDATE users SET password_hash = ?, must_change_password = false WHERE id = ?', hashPassword(next), u.id);
+      if (u.username.toLowerCase() === ADMIN_USERNAME) await forgetInitialPassword(t);
       // Revoke other sessions of this user.
       await t.run('UPDATE sessions SET revoked = true WHERE user_id = ? AND token_hash != ?', u.id, sha256(token || ''));
       await audit({ ...ctx, db: t }, req.user, 'auth.password_changed', 'user', u.id, null, req.ip);

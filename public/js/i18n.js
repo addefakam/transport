@@ -4,6 +4,7 @@ const om = {
   app_sub: 'Mootummaa — Sirna Dijitaalaa',
   login: 'Seeni', logout: 'Ba\'i', username: 'Maqaa fayyadamaa', password: 'Jecha icciitii',
   login_title: 'Sirnatti seeni', login_help: 'Herrega siif kenname fayyadami.',
+  initial_login_title: 'Seensa jalqabaa (System Administrator)', initial_login_note: 'Kun hanga jechi icciitii jalqabaa jijjiiramutti qofa mul\'ata.', initial_login_use: 'Kana fayyadami',
   change_password: 'Jecha icciitii jijjiiri', current_password: 'Jecha icciitii ammaa', new_password: 'Jecha icciitii haaraa',
   confirm_password: 'Jecha icciitii haaraa irra deebi\'i', pw_policy: 'Yoo xiqqaate qubee 8, qubee fi lakkoofsa of keessaa qabaachuu qaba.',
   pw_must_change: 'Nageenyaaf, jecha icciitii yeroof siif kenname jijjiiruu qabda.', pw_mismatch: 'Jechoonni icciitii wal hin simne',
@@ -96,7 +97,8 @@ const om = {
 
 const en = {
   app_title: 'Station Management System', app_sub: 'Government — Digital System', login: 'Sign in', logout: 'Sign out', username: 'Username', password: 'Password',
-  login_title: 'Sign in', login_help: 'Use the account issued to you.', change_password: 'Change password', current_password: 'Current password', new_password: 'New password',
+  login_title: 'Sign in', login_help: 'Use the account issued to you.',
+  initial_login_title: 'First sign-in (System Administrator)', initial_login_note: 'Shown only until the starting password is changed.', initial_login_use: 'Use these details', change_password: 'Change password', current_password: 'Current password', new_password: 'New password',
   confirm_password: 'Repeat new password', pw_policy: 'At least 8 characters, letters and digits.', pw_must_change: 'For security, change your temporary password.',
   pw_mismatch: 'Passwords do not match', pw_changed: 'Password changed',
   role_station_admin: 'Station Administrator', role_payment_officer: 'Payment Officer', role_field_inspector: 'Field Inspector', role_system_admin: 'System Administrator',
