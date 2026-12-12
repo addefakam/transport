@@ -24,7 +24,15 @@ const INTEGRITY = /TX_IMMUTABLE|AUDIT_APPEND_ONLY|VEHICLE_CHANGE_REQUIRES_APPROV
  * @param {boolean} [opts.noAutoAnalysis]   disable request-triggered analysis (tests)
  */
 export function createApp(opts = {}) {
-  const db = opts.db || createDb({ connectionString: opts.connectionString, schema: opts.schema, max: opts.poolMax });
+  // A missing DATABASE_URL must not crash the serverless function at import
+  // time (Vercel then answers every request with an opaque 500). Keep the
+  // reason and report it from each API request instead.
+  let db = opts.db || null;
+  let dbConfigError = null;
+  if (!db) {
+    try { db = createDb({ connectionString: opts.connectionString, schema: opts.schema, max: opts.poolMax }); }
+    catch (e) { dbConfigError = e; console.error('[db]', e.message); }
+  }
   const ctx = {
     db, tz: opts.tz || TZ,
     clock: opts.clock || (() => new Date()),
@@ -35,6 +43,10 @@ export function createApp(opts = {}) {
   // Schema + first account, once per process (cold start). Requests wait for it.
   let ready = null;
   const init = () => {
+    if (dbConfigError) {
+      return Promise.reject(new AppError(503, 'DB_NOT_CONFIGURED',
+        'Database is not configured: set DATABASE_URL (Neon pooled connection string) in the Vercel project settings and redeploy.'));
+    }
     ready ??= (async () => {
       if (opts.migrate !== false) await migrate(db);
       await bootstrapAdmin(ctx, log);
@@ -84,12 +96,37 @@ export function createApp(opts = {}) {
     if (err?.code === '40001' || err?.code === '40P01') {
       return res.status(503).json({ error: { code: 'RETRY', message: 'Busy, please retry' } });
     }
+    const dbHint = databaseErrorHint(err);
+    if (dbHint) {
+      console.error('[db]', err?.code || '', msg);
+      return res.status(503).json({ error: { code: 'DB_UNAVAILABLE', message: `Database connection failed: ${dbHint}` } });
+    }
     console.error(err);
     res.status(500).json({ error: { code: 'SERVER_ERROR', message: 'Internal server error' } });
   });
 
   app.locals.ctx = ctx;
-  return { app, ctx, init, close: () => db.close() };
+  return { app, ctx, init, close: () => db?.close() };
+}
+
+/**
+ * Recognise failures to reach / log in to Postgres and return a short,
+ * safe hint (no host names or credentials), or null for other errors.
+ */
+export function databaseErrorHint(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  if (code === '28P01' || code === '28000') return 'authentication failed — check the user/password in DATABASE_URL.';
+  if (code === '3D000') return 'the database named in DATABASE_URL does not exist.';
+  if (code === '42501') return 'the database user lacks permission to create the schema.';
+  if (code === '53300') return 'too many connections — use the Neon pooled (-pooler) connection string.';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return 'database host not found — check the host in DATABASE_URL.';
+  if (code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ETIMEDOUT') return 'the database server could not be reached.';
+  if (/timeout exceeded when trying to connect|Connection terminated/i.test(msg)) return 'timed out connecting — the Neon project may be suspended or unreachable.';
+  if (/certificate|SSL|self[- ]signed/i.test(msg)) return 'SSL negotiation failed — make sure DATABASE_URL ends with ?sslmode=require.';
+  if (/endpoint.*(not found|disabled|suspended)|compute time quota/i.test(msg)) return 'the Neon endpoint is disabled or out of quota.';
+  if (/password authentication failed|no pg_hba/i.test(msg)) return 'authentication failed — check the user/password in DATABASE_URL.';
+  return null;
 }
 
 async function bootstrapAdmin(ctx, log) {
