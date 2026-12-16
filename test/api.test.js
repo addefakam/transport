@@ -546,3 +546,154 @@ describe('serverless: live feed & cron', () => {
     }
   });
 });
+
+describe('transport provider survey', () => {
+  let t;
+  let sv; let sv2;
+  const base = (o = {}) => ({
+    provider_name: 'Waldaa Taaksii Abdii', provider_type: 'minibus_taxi', ownership: 'association', association_name: 'Waldaa Geejjiba Adaamaa',
+    license_no: 'LIC-001/26', contact_person: 'Abdii Tolaa', phone: '0911 223344', area: 'Boolee', locality: 'Ganda 05',
+    lat: 8.54, lng: 39.27, gps_accuracy: 10, vehicles_total: 20, vehicles_operational: 16, seats_total: 240, avg_vehicle_age: 9,
+    drivers: 22, staff_total: 30, staff_female: 6, routes_served: 'Posta – Fiigaa', days_per_week: 7, start_hour: 6, end_hour: 20,
+    trips_per_vehicle_day: 8, avg_fare: 15, daily_passengers: 1800, has_license: true, license_expiry: '2027-06-30', has_insurance: true,
+    plates: '3-12345 OR, 3-99999 OR', challenges: ['fuel_supply', 'road_condition'], satisfaction: 3, notes: 'Qorannoo jalqabaa', ...o
+  });
+  before(async () => {
+    t = await fixture({ start: '2026-12-01T07:00:00Z' });
+    t.ids.sv = await t.mkUser('sv1', 'surveyor', 'Qorataa Tokko');
+    t.ids.sv2 = await t.mkUser('sv2', 'surveyor', 'Qorataa Lama');
+    sv = await t.as('sv1'); sv2 = await t.as('sv2');
+    await t.ctx.db.run("UPDATE settings SET value = '1440' WHERE key = 'session_idle_minutes'");
+  });
+  after(async () => t.close());
+
+  test('surveyor records a provider; reference number, revision and audit are created', async () => {
+    const r = await sv.post('/api/surveys', base());
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.match(r.body.ref, /^SV-\d{5}$/);
+    assert.equal(r.body.surveyor_name, 'Qorataa Tokko');
+    assert.deepEqual(r.body.plates, ['3-12345 OR', '3-99999 OR']);
+    assert.deepEqual(r.body.station_vehicles.map((v) => v.plate), ['3-12345 OR'], 'matched against station register');
+    assert.equal(r.body.revisions.length, 1);
+    const a = (await t.admin.get('/api/admin/audit?action=survey.create')).body.rows;
+    assert.equal(a.length, 1);
+  });
+
+  test('validation: required fields, enums, operational ≤ total', async () => {
+    assert.equal((await sv.post('/api/surveys', base({ provider_name: '' }))).body.error.field, 'provider_name');
+    assert.equal((await sv.post('/api/surveys', base({ provider_type: 'rocket' }))).body.error.field, 'provider_type');
+    assert.equal((await sv.post('/api/surveys', base({ vehicles_operational: 30 }))).body.error.field, 'vehicles_operational');
+    assert.equal((await sv.post('/api/surveys', base({ challenges: ['nope'] }))).body.error.field, 'challenges');
+    assert.equal((await sv.post('/api/surveys', base({ satisfaction: 9 }))).body.error.field, 'satisfaction');
+  });
+
+  test('possible duplicates (same licence / phone / name+area) need confirmation', async () => {
+    const d = await sv2.post('/api/surveys', base({ provider_name: 'Kan biraa', license_no: 'lic 001-26', phone: '0900000000' }));
+    assert.equal(d.status, 409);
+    assert.equal(d.body.error.code, 'POSSIBLE_DUPLICATE');
+    assert.equal(d.body.error.duplicates.length, 1);
+    const p = await sv2.post('/api/surveys', base({ provider_name: 'Kan biraa', license_no: null, phone: '+251 911 223344' }));
+    assert.equal(p.body.error.code, 'POSSIBLE_DUPLICATE', 'phone match');
+    const ok = await sv2.post('/api/surveys', base({ provider_name: 'Kan biraa', license_no: 'lic 001-26', phone: '0900000000', confirm_duplicate: true }));
+    assert.equal(ok.status, 201);
+  });
+
+  test('more providers of other types and areas', async () => {
+    const r1 = await sv2.post('/api/surveys', base({ provider_name: 'Baajaajii Lammii', provider_type: 'bajaj', ownership: 'individual', association_name: null,
+      license_no: null, phone: '0922 000111', area: 'Lugoo', vehicles_total: 1, vehicles_operational: 1, seats_total: 3, drivers: 1, staff_total: 1, staff_female: 0,
+      has_license: false, has_insurance: false, plates: '', challenges: ['fuel_price'], satisfaction: 2, start_hour: 18, end_hour: 2, trips_per_vehicle_day: 20, avg_fare: 10, daily_passengers: 60 }));
+    assert.equal(r1.status, 201, JSON.stringify(r1.body));
+    const r2 = await t.admin.post('/api/surveys', base({ provider_name: 'Awtoobisii Magaalaa', provider_type: 'city_bus', ownership: 'government', license_no: 'GOV-7',
+      phone: null, area: 'Boolee', vehicles_total: 10, vehicles_operational: 9, seats_total: 600, challenges: [], satisfaction: 4, has_license: true, license_expiry: '2026-01-31' }));
+    assert.equal(r2.status, 201, JSON.stringify(r2.body));
+  });
+
+  test('surveyors see only their own records; other roles are refused', async () => {
+    const mine = (await sv.get('/api/surveys')).body;
+    assert.equal(mine.total, 1);
+    const all = (await t.admin.get('/api/surveys')).body;
+    assert.equal(all.total, 4);
+    const other = all.rows.find((r) => r.surveyor_name === 'Qorataa Lama');
+    assert.equal((await sv.get(`/api/surveys/${other.id}`)).status, 403);
+    assert.equal((await t.off1.get('/api/surveys')).status, 403);
+    assert.equal((await t.off1.post('/api/surveys', base())).status, 403);
+    assert.equal((await sv.get('/api/surveys/stats')).status, 403);
+    assert.equal((await sv.get('/api/surveys/export.csv', { raw: true })).status, 403);
+    assert.equal((await t.insp.get('/api/surveys')).status, 200, 'field inspectors can also survey');
+    const q = (await t.admin.get('/api/surveys?q=baajaajii')).body;
+    assert.equal(q.total, 1);
+    assert.equal((await t.admin.get('/api/surveys?area=boolee&provider_type=city_bus')).body.total, 1);
+  });
+
+  test('surveyor edits own record within the edit window; history keeps the change', async () => {
+    const id = (await sv.get('/api/surveys')).body.rows[0].id;
+    const cur = (await sv.get(`/api/surveys/${id}`)).body;
+    const r = await sv.put(`/api/surveys/${id}`, { ...base(), vehicles_operational: 18, version: cur.version });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.vehicles_operational, 18);
+    assert.equal(r.body.version, 2);
+    assert.deepEqual(r.body.revisions[0].changes.vehicles_operational, { from: 16, to: 18 });
+    const stale = await sv.put(`/api/surveys/${id}`, { ...base(), vehicles_operational: 17, version: 1 });
+    assert.equal(stale.body.error.code, 'STALE_VERSION');
+    assert.equal((await sv.put(`/api/surveys/${id}`, { ...base(), vehicles_operational: 18 })).body.unchanged, true);
+    t.advance(49 * 3600_000);
+    sv = await t.as('sv1');
+    const late = await sv.put(`/api/surveys/${id}`, { ...base(), vehicles_operational: 15 });
+    assert.equal(late.status, 403);
+    assert.equal(late.body.error.code, 'SURVEY_LOCKED');
+    t.admin = await t.as('admin');
+    assert.equal((await t.admin.put(`/api/surveys/${id}`, { ...base(), vehicles_operational: 15 })).status, 200, 'admin may still correct');
+  });
+
+  test('admin verifies and archives (reason required); records cannot be deleted', async () => {
+    const rows = (await t.admin.get('/api/surveys')).body.rows;
+    const dup = rows.find((r) => r.provider_name === 'Kan biraa');
+    const ver = rows.find((r) => r.provider_name === 'Awtoobisii Magaalaa');
+    assert.equal((await t.admin.post(`/api/surveys/${ver.id}/status`, { status: 'verified' })).body.status, 'verified');
+    assert.equal((await t.admin.post(`/api/surveys/${dup.id}/status`, { status: 'archived' })).status, 400);
+    const a = await t.admin.post(`/api/surveys/${dup.id}/status`, { status: 'archived', note: 'Galmee irra deddeebi\'ame' });
+    assert.equal(a.body.status, 'archived');
+    assert.equal((await t.admin.get('/api/surveys')).body.total, 3, 'archived hidden by default');
+    assert.equal((await t.admin.get('/api/surveys?status=archived')).body.total, 1);
+    sv2 = await t.as('sv2');
+    assert.equal((await sv2.post(`/api/surveys/${dup.id}/status`, { status: 'verified' })).status, 403);
+    await assert.rejects(t.ctx.db.run('DELETE FROM transport_surveys WHERE id = ?', dup.id), /SURVEY_HISTORY_PRESERVED/);
+    await assert.rejects(t.ctx.db.run('DELETE FROM survey_revisions'), /SURVEY_HISTORY_PRESERVED/);
+  });
+
+  test('statistics aggregate fleet, compliance, challenges and coverage', async () => {
+    t.sys = await t.as('sys');
+    const set = await t.sys.put('/api/admin/settings', { survey_areas: 'Boolee, Lugoo\nAbbaa Gadaa' });
+    assert.equal(set.body.settings.survey_areas, 'Boolee, Lugoo, Abbaa Gadaa');
+    const s = (await t.admin.get('/api/surveys/stats')).body;
+    const T = s.totals;
+    assert.equal(T.providers, 3);
+    assert.equal(T.vehicles, 31);
+    assert.equal(T.operational, 25);
+    assert.equal(T.licensed, 2);
+    assert.equal(T.license_expired, 1);
+    assert.equal(T.verified, 1);
+    assert.equal(T.plates_reported, 2);
+    assert.equal(T.plates_registered, 1);
+    assert.equal(s.by_type[0].k, 'minibus_taxi');
+    assert.equal(s.by_area.find((a) => a.k === 'Boolee').providers, 2);
+    assert.equal(s.challenges.find((c) => c.k === 'fuel_supply').n, 1, 'archived records excluded');
+    assert.equal(s.satisfaction.find((x) => x.k === 2).n, 1);
+    assert.deepEqual(s.coverage, { configured: 3, covered: 2, missing: ['Abbaa Gadaa'] });
+    assert.equal(s.hourly[1].providers, 1, 'overnight bajaj counted after midnight');
+    assert.equal(s.hourly[12].vehicles, 24);
+    assert.equal(s.progress.at(-1).cumulative, 3);
+    const f = (await t.admin.get('/api/surveys/stats?area=Lugoo')).body;
+    assert.equal(f.totals.providers, 1);
+    const meta = (await sv.get('/api/surveys/meta')).body;
+    assert.deepEqual(meta.areas.slice(0, 3), ['Boolee', 'Lugoo', 'Abbaa Gadaa']);
+  });
+
+  test('records export as CSV', async () => {
+    const res = await t.admin.get('/api/surveys/export.csv', { raw: true });
+    assert.equal(res.status, 200);
+    const txt = await res.text();
+    assert.match(txt, /^\uFEFF?ref,provider_name/);
+    assert.equal(txt.trim().split('\r\n').length, 4);
+  });
+});

@@ -11,6 +11,7 @@ import * as V from '../src/services/vehicles.js';
 import * as X from '../src/services/exits.js';
 import * as I from '../src/services/inspections.js';
 import { runAnalysis } from '../src/services/alerts.js';
+import * as SV from '../src/services/surveys.js';
 
 // Usage: DATABASE_URL=postgres://… npm run seed:demo [-- --force]
 // --force drops every table of this app in the target schema first (DESTROYS DATA).
@@ -54,7 +55,9 @@ const users = [
   ['kaffaltii3', 'Tolosaa Kumaa', 'payment_officer'],
   ['kaffaltii4', 'Meseret Alamuu', 'payment_officer'],
   ['sakattaa1', 'Gaaddisaa Fayyisaa', 'field_inspector'],
-  ['sakattaa2', 'Obsee Raggaasaa', 'field_inspector']
+  ['sakattaa2', 'Obsee Raggaasaa', 'field_inspector'],
+  ['qorataa1', 'Bontuu Lammaa', 'surveyor'],
+  ['qorataa2', 'Galaanee Ayyaanaa', 'surveyor']
 ];
 const startDay = addDays(TODAY, -DAYS);
 clockNow = at(addDays(startDay, -30), 8);
@@ -268,6 +271,72 @@ for (let i = 0; i < 45; i++) {
   body.location_text = pick(places);
   const who = rnd() < 0.15 ? admin : pick(inspectors);
   try { await I.createInspection(ctx, who, body, '127.0.0.1'); } catch (e) { console.warn('inspection skipped:', e.message); }
+}
+
+// ---------------------------------------------------------------- transport provider survey
+{
+  const areas = ['Abbaa Gadaa', 'Boolee', 'Bokkuu Shanan', 'Dabee Solloqqee', 'Lugoo', 'Daaddachaa Araaraa'];
+  await db.run("UPDATE settings SET value = ? WHERE key = 'survey_areas'", [...areas, 'Gooroo'].join(', '));
+  const surveyors = [U.qorataa1, U.qorataa2, U.sakattaa1];
+  // type → [share of providers, fleet range, seats/vehicle, fare, trips/vehicle/day, ownership options]
+  const mix = {
+    bajaj: [0.34, [1, 3], 3, 10, 22, ['individual', 'individual', 'association']],
+    minibus_taxi: [0.2, [1, 4], 12, 15, 9, ['individual', 'association', 'association']],
+    motorcycle_taxi: [0.1, [1, 2], 1, 20, 18, ['individual']],
+    midibus: [0.07, [2, 15], 27, 20, 6, ['association', 'cooperative', 'company']],
+    horse_cart: [0.08, [1, 2], 6, 8, 14, ['individual']],
+    contract_taxi: [0.05, [1, 6], 4, 120, 5, ['individual', 'company']],
+    ride_hailing: [0.04, [1, 3], 4, 150, 6, ['individual', 'company']],
+    light_cargo: [0.06, [1, 5], 2, 300, 4, ['individual', 'company']],
+    staff_school_bus: [0.03, [2, 12], 30, 0, 2, ['company', 'government']],
+    city_bus: [0.015, [8, 30], 60, 6, 7, ['government']],
+    intercity_bus: [0.015, [5, 25], 55, 120, 2, ['company', 'association']]
+  };
+  const types = Object.keys(mix);
+  const pickType = () => { let x = rnd(); for (const k of types) { x -= mix[k][0]; if (x <= 0) return k; } return 'bajaj'; };
+  const stationPlates = vehicles.map((v) => v.plate);
+  const assoc = ['Waldaa Geejjiba Adaamaa', 'Waldaa Baajaajii Lugoo', 'Waldaa Taaksii Boolee', 'Gamtaa Konkolaachiftootaa', null];
+  let made = 0;
+  for (let i = 0; i < 140; i++) {
+    const d = addDays(TODAY, -Math.floor(rnd() * 25));
+    clockNow = at(d, 9 + Math.floor(rnd() * 8), Math.floor(rnd() * 59));
+    if (clockNow > REAL_NOW) clockNow = new Date(REAL_NOW.getTime() - 3600_000);
+    const type = pickType();
+    const [, [lo, hi], seats, fare, trips, owns] = mix[type];
+    const total = lo + Math.floor(rnd() * (hi - lo + 1));
+    const op = Math.max(0, total - (rnd() < 0.3 ? Math.ceil(rnd() * Math.max(1, total * 0.3)) : 0));
+    const ownership = pick(owns);
+    const licensed = rnd() < (ownership === 'individual' ? 0.62 : 0.9);
+    const plates = [];
+    if (['minibus_taxi', 'midibus'].includes(type) && rnd() < 0.6) {
+      for (let k = 0; k < Math.min(total, 3); k++) plates.push(rnd() < 0.55 ? pick(stationPlates) : `3-${Math.floor(10000 + rnd() * 89999)} OR`);
+    }
+    const start = type === 'bajaj' && rnd() < 0.25 ? 17 : 5 + Math.floor(rnd() * 3);
+    const end = start === 17 ? 1 : 18 + Math.floor(rnd() * 4);
+    const challenges = SV.CHALLENGES.filter((c) => rnd() < ({ fuel_supply: 0.55, fuel_price: 0.5, road_condition: 0.4, parking_terminal: 0.35, fare_regulation: 0.25, spare_parts: 0.3, traffic_congestion: 0.2, licensing_process: licensed ? 0.1 : 0.45, illegal_competition: 0.15, financing: 0.2 }[c] ?? 0.06));
+    const name = ownership === 'individual' ? nm() : `${pick(['Waldaa', 'Dhaabbata', 'Gamtaa'])} ${pick(['Geejjiba', 'Tajaajila', 'Imala'])} ${pick(last)}`;
+    const body = {
+      provider_name: ownership === 'government' ? 'Dhaabbata Geejjiba Magaalaa' : name, provider_type: type, ownership,
+      association_name: ownership === 'association' || type === 'bajaj' ? pick(assoc) : null,
+      license_no: licensed ? `TR-${Math.floor(10000 + rnd() * 89999)}` : null, contact_person: nm(), phone: `09${Math.floor(10000000 + rnd() * 89999999)}`,
+      area: rnd() < 0.97 ? pick(areas) : 'Wanjii', locality: `Ganda ${String(1 + Math.floor(rnd() * 14)).padStart(2, '0')}`,
+      lat: +(8.54 + (rnd() - 0.5) * 0.08).toFixed(6), lng: +(39.27 + (rnd() - 0.5) * 0.08).toFixed(6), gps_accuracy: Math.round(4 + rnd() * 20),
+      vehicles_total: total, vehicles_operational: op, seats_total: total * seats, avg_vehicle_age: Math.round((3 + rnd() * 15) * 2) / 2,
+      drivers: Math.round(op * (1 + rnd() * 0.4)), staff_total: Math.round(op * (1.1 + rnd() * 0.6)) + (total > 5 ? 2 : 0), staff_female: total > 3 ? 1 + Math.floor(rnd() * 3) : 0,
+      routes_served: pick(['Posta – Fiigaa', 'Magaalaa keessa', 'Buufata – Wanjii', 'Adaamaa – Mojoo', 'Ganda 01 – Ganda 09']),
+      days_per_week: rnd() < 0.8 ? 7 : 6, start_hour: start, end_hour: end, trips_per_vehicle_day: Math.max(1, Math.round(trips * (0.7 + rnd() * 0.6))),
+      avg_fare: fare ? Math.round(fare * (0.8 + rnd() * 0.4)) : null, daily_passengers: Math.round(op * trips * seats * (0.5 + rnd() * 0.4)),
+      has_license: licensed, license_expiry: licensed ? addDays(TODAY, Math.floor(rnd() * 700) - 120) : null, has_insurance: rnd() < (licensed ? 0.8 : 0.3),
+      plates, challenges, satisfaction: 1 + Math.min(4, Math.floor(rnd() * 5 * (licensed ? 0.9 : 0.7))), confirm_duplicate: true,
+      notes: rnd() < 0.2 ? 'Abbaan qabeenyaa tajaajila bulchiinsaa irratti yaada kenne' : null
+    };
+    try {
+      const sv = await SV.createSurvey(ctx, pick(surveyors), body, '127.0.0.1');
+      made++;
+      if (rnd() < 0.45 && d < addDays(TODAY, -2)) { clockNow = new Date(clockNow.getTime() + 86400_000); await SV.setSurveyStatus(ctx, admin, sv.id, 'verified', null, '127.0.0.1'); }
+    } catch (e) { console.warn('survey skipped:', e.message); }
+  }
+  console.log(`  survey records: ${made}`);
 }
 
 // ---------------------------------------------------------------- analysis

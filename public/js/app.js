@@ -4,6 +4,7 @@ import { get, post, html, raw, $, $$, esc, setCurrency, toast, errMsg } from './
 import * as ops from './pages-ops.js';
 import * as ins from './pages-insight.js';
 import * as adm from './pages-admin.js';
+import * as sv from './pages-survey.js';
 
 const state = { user: null, station: '', stream: null, listeners: new Set() };
 export const session = state;
@@ -22,13 +23,18 @@ const PAGES = {
   reports: { icon: '▤', label: 'nav_reports', perms: ['reports.view'], render: ins.reportsPage },
   inspections: { icon: '☷', label: 'nav_inspections', perms: ['inspections.view'], render: ops.inspectionsPage },
   alerts: { icon: '⚠', label: 'nav_alerts', perms: ['alerts.view'], render: ins.alertsPage },
+  // Transport provider survey (one sidebar group with three pages)
+  survey: { icon: '✎', label: 'nav_survey', group: 'survey', perms: ['survey.create'], render: sv.surveyPage },
+  'survey-records': { icon: '☰', label: 'nav_survey_records', group: 'survey', perms: ['survey.view.all', 'survey.view.own'], render: sv.surveyRecordsPage },
+  'survey-stats': { icon: '◔', label: 'nav_survey_stats', group: 'survey', perms: ['survey.stats'], render: sv.surveyStatsPage },
   users: { icon: '☺', label: 'nav_users', perms: ['users.manage'], render: adm.usersPage },
   settings: { icon: '⚙', label: 'nav_settings', perms: ['settings.manage'], render: adm.settingsPage },
   backups: { icon: '⛁', label: 'nav_backups', perms: ['backups.manage'], render: adm.backupsPage },
   audit: { icon: '⎘', label: 'nav_audit', perms: ['audit.view'], render: adm.auditPage },
   account: { icon: '⚿', label: 'nav_account', perms: [], render: adm.accountPage }
 };
-const HOME = { station_admin: 'dashboard', payment_officer: 'exit', field_inspector: 'inspect', system_admin: 'users' };
+const HOME = { station_admin: 'dashboard', payment_officer: 'exit', field_inspector: 'inspect', system_admin: 'users', surveyor: 'survey' };
+const GROUPS = { survey: { icon: '▦', label: 'nav_survey_group' } };
 
 export const can = (perm) => !!state.user?.permissions.includes(perm);
 const allowed = (p) => !p.perms.length || p.perms.some(can);
@@ -153,6 +159,21 @@ async function logout() {
 }
 
 // ------------------------------------------------------------------ shell
+const navLink = ([k, p], cls = '') => html`<a href="#${k}" data-nav="${k}" class="${cls}"><span class="nav-ic" aria-hidden="true">${p.icon}</span>${t(p.label)}</a>`;
+/** Sidebar entries; pages that share a `group` are shown together under one collapsible heading. */
+function navHtml(nav) {
+  const done = new Set();
+  return nav.map(([k, p]) => {
+    if (!p.group) return navLink([k, p]);
+    if (done.has(p.group)) return '';
+    done.add(p.group);
+    const g = GROUPS[p.group];
+    const items = nav.filter(([, q]) => q.group === p.group);
+    return html`<details class="nav-group" data-group="${p.group}" open><summary><span class="nav-ic" aria-hidden="true">${g.icon}</span>${t(g.label)}</summary>
+      ${items.map((it) => navLink(it, 'sub'))}</details>`;
+  });
+}
+
 function renderShell() {
   document.body.className = '';
   const u = state.user;
@@ -171,7 +192,7 @@ function renderShell() {
       </div>
     </header>
     <nav class="sidebar" id="sidebar" aria-label="Main">
-      ${nav.map(([k, p]) => html`<a href="#${k}" data-nav="${k}"><span class="nav-ic" aria-hidden="true">${p.icon}</span>${t(p.label)}</a>`)}
+      ${navHtml(nav)}
       <a href="#account" data-nav="account"><span class="nav-ic" aria-hidden="true">${PAGES.account.icon}</span>${t('nav_account')}</a>
       <div class="sidebar-lang">${langSwitch()}</div>
     </nav>
@@ -196,6 +217,7 @@ async function route() {
   document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
   state.listeners.clear();
   $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === name));
+  $$('.nav-group').forEach((g) => { const on = !!g.querySelector('a.active'); g.classList.toggle('has-active', on); if (on) g.open = true; });
   const main = $('#main');
   if (!main) return;
   if (!page) { main.innerHTML = html`<div class="page"><div class="empty">${t('not_found')}</div></div>`.html; return; }

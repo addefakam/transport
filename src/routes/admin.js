@@ -11,7 +11,7 @@ const NUMERIC_SETTINGS = {
   exit_cooldown_minutes: [1, 1440], idle_days_threshold: [1, 90], revenue_drop_pct: [5, 95], officer_low_pct: [5, 95],
   low_service_pct: [5, 100], analysis_interval_minutes: [1, 1440],
   session_hours: [1, 72], session_idle_minutes: [5, 1440], max_failed_logins: [3, 20], lockout_minutes: [1, 1440],
-  operating_start_hour: [0, 23], operating_end_hour: [0, 23]
+  operating_start_hour: [0, 23], operating_end_hour: [0, 23], survey_edit_hours: [0, 720]
 };
 
 function tempPassword() {
@@ -108,6 +108,11 @@ export function adminRoutes(ctx) {
         const [min, max] = NUMERIC_SETTINGS[k];
         if (!Number.isFinite(n) || n < min || n > max) throw bad('VALIDATION', `${k} must be between ${min} and ${max}`, { field: k });
         changes[k] = String(n);
+      } else if (k === 'survey_areas') {
+        // comma / newline separated list of sub-cities / districts (may be empty)
+        const list = String(v ?? '').split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+        if (list.some((x) => x.length > 80) || list.length > 100) throw bad('VALIDATION', 'survey_areas invalid', { field: k });
+        changes[k] = [...new Set(list)].join(', ');
       } else {
         changes[k] = str(v, { field: k, required: true, max: 120 });
       }

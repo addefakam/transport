@@ -80,6 +80,7 @@ console irratti maxxanfama, seensa jalqabaa irratti jijjiiramuu qaba.
 | `bulchaa` | Bulchaa Buufataa (Station Administrator) |
 | `kaffaltii1` … `kaffaltii4` | Hojjetaa Kaffaltii (Payment Officer) |
 | `sakattaa1`, `sakattaa2` | Sakatta'aa Dirree (Field Inspector) |
+| `qorataa1`, `qorataa2` | Qorataa (Surveyor) — qorannoo geejjibaa qofa |
 | `sysadmin` | System Administrator |
 
 > Herregoonni demo kun qormaataaf qofa. Database production irratti `npm run seed:demo` hin fayyadamin.
@@ -90,11 +91,11 @@ Qormaanni PostgreSQL barbaada (`TEST_DATABASE_URL`, default `postgres://postgres
 Qormaata tokko tokkoon schema adda (`t_xxxx`) uumee booda haqa — data jiru hin tuqu.
 
 ```bash
-npm test                 # API, business rules, RBAC, security, live feed, cron (69 tests)
+npm test                 # API, business rules, RBAC, security, live feed, cron (78 tests)
 ```
 
 ```bash
-npm run test:e2e         # browser end-to-end (Playwright + Chromium) — 21 checks
+npm run test:e2e         # browser end-to-end (Playwright + Chromium) — 28 checks
 ```
 
 ---
@@ -135,6 +136,25 @@ Xiinxala: guyyaa-guyyaa, eegamu vs dhugaa, kallattii (indeksii fedhii), konkolaa
 sa'aatii hojii, guyyaa torbee, tajaajila xiqqaa, tajaajila dhaabe, gadi bu'iinsa hin eegamne, transaction shakkisiisaa.
 Gabaasa guyyaa/torbee/ji'aa/waggaa — print fi CSV.
 
+### Qorannoo dhiyeessitoota geejjibaa (Transport provider survey)
+Sidebar irratti garee **Qorannoo Geejjibaa** jalatti fuulota sadii:
+
+- **Qorannoo haaraa** — dhiyeessaa geejjibaa magaalaa keessaa hunda (taaksii, baajaajii, motora, awtoobisii,
+  ride-hailing, fe'umsa, gaarii…) galmeessuuf unka mobile-friendly: eenyummaa, abbummaa, waldaa, bakka (kutaa magaalaa,
+  ganda, **GPS**), konkolaattota (waliigala / hojii irra / teessoo / umurii), hojjettoota (dubartii dabalatee), sa'aatii hojii,
+  imala, tarii, imaltoota guyyaatti, hayyama fi inshuraansii, **lakkoofsa gabatee** (buufata irratti galmaa'uun isaanii ofumaan
+  ni ilaalama), rakkoolee fi quufinsa (1–5). Barreeffamni hin galmoofne (draft) bilbila irratti ni eegama.
+  Galmee walfakkaataa (hayyama, bilbila ykn maqaa + kutaa tokko) ofumaan akeekkachiisa — mirkaneessuu barbaachisa.
+- **Galmee qorannoo** — barbaacha, calalii (gosa, kutaa, haala, guyyaa), CSV export; galmee tokkoon tokkoon isaa
+  seenaa jijjiiramaa guutuu (eenyu, yoom, maal jijjiire) qaba. Qorataan galmee ofii sa'aatii `survey_edit_hours` (48) keessatti
+  sirreessuu danda'a; bulchaan yeroo kamiyyuu. Bulchaan **mirkaneessa** ykn sababaan **archive** godha — galmeen hin haqamu.
+- **Xiinxala qorannoo** — dhiyeessitoota, konkolaattota, teessoo, imaltoota fi imala guyyaa; gosaan, kutaa magaalaatiin,
+  abbummaan; hayyama/inshuraansii (hayyama irra darbe dabalatee); gabatee buufata irratti galmaa'e %; hojjettoota dubartii;
+  konkolaattota tajaajila irra jiran sa'aatiin; rakkoolee; quufinsa; adeemsa qorannoo fi qorataadhaan; kutaalee ammallee
+  hin qoratamin (`survey_areas` qindaa'ina keessatti).
+
+Gaheen haaraa **Qorataa (surveyor)** qorannoo qofa hojjeta (kan ofii ilaala). Sakatta'aan dirrees qorannoo galmeessuu danda'a.
+
 ### Beeksisa ofumaan (alerts)
 Galii gadi bu'u (sa'aatii walfakkaataa guyyoota 7 wajjin), hojjetaa transaction xiqqaa galmeessu (hiriyoota fi seenaa isaa wajjin),
 konkolaataa guyyoota N tajaajila hin kennine, transaction irra deddeebi'amu, gaaffii/mirkaneessa sirreeffamaa,
@@ -144,16 +164,19 @@ kallattii ala socho'uu, garaagarummaa sakatta'iinsaa, konkolaataa hin galmoofne.
 
 ## Gahee fi hayyama (RBAC)
 
-| Gocha | Bulchaa Buufataa | Hojjetaa Kaffaltii | Sakatta'aa Dirree | System Admin |
-|---|:-:|:-:|:-:|:-:|
-| APPROVE EXIT / seensa galmeessuu | – | ✔ | seensa qofa | – |
-| Transaction ilaaluu | hunda | kan ofii | – | – |
-| Sirreeffama gaafachuu / murteessuu | ✔ / ✔ | kan ofii / – | – | – |
-| Konkolaataa, kallattii, hayyama jijjiiramaa | ✔ | ilaaluu | ilaaluu | – |
-| Sakatta'iinsa | tasaa | – | dirree (kan ofii ilaala) | – |
-| Daashboordii, xiinxala, gabaasa, akeekkachiisa | ✔ | – | – | – |
-| Fayyadamtoota, qindaa'ina, export daataa | – | – | – | ✔ |
-| Audit trail | ✔ | – | – | ✔ |
+| Gocha | Bulchaa Buufataa | Hojjetaa Kaffaltii | Sakatta'aa Dirree | Qorataa | System Admin |
+|---|:-:|:-:|:-:|:-:|:-:|
+| APPROVE EXIT / seensa galmeessuu | – | ✔ | seensa qofa | – | – |
+| Transaction ilaaluu | hunda | kan ofii | – | – | – |
+| Sirreeffama gaafachuu / murteessuu | ✔ / ✔ | kan ofii / – | – | – | – |
+| Konkolaataa, kallattii, hayyama jijjiiramaa | ✔ | ilaaluu | ilaaluu | – | – |
+| Sakatta'iinsa | tasaa | – | dirree (kan ofii ilaala) | – | – |
+| Daashboordii, xiinxala, gabaasa, akeekkachiisa | ✔ | – | – | – | – |
+| Qorannoo geejjibaa: galmeessuu | ✔ | – | ✔ | ✔ | – |
+| Qorannoo: galmee ilaaluu | hunda | – | kan ofii | kan ofii | – |
+| Qorannoo: mirkaneessuu / archive / xiinxala / CSV | ✔ | – | – | – | – |
+| Fayyadamtoota, qindaa'ina, export daataa | – | – | – | – | ✔ |
+| Audit trail | ✔ | – | – | – | ✔ |
 
 Hayyamni API endpoint hunda irratti server irratti mirkanaa'a (`src/security.js` → `PERMISSIONS`).
 
@@ -198,8 +221,8 @@ src/
   live.js                  live event feed (Postgres table, polled by the browser)
   security.js              auth, sessions, RBAC permission matrix, headers
   audit.js                 hash-chained audit trail (advisory-lock serialised)
-  services/                exits, vehicles, inspections, analytics, alerts, reports, backup (export)
-  routes/                  REST API (auth, admin, operations, insights, live, cron)
+  services/                exits, vehicles, inspections, analytics, alerts, reports, backup (export), surveys
+  routes/                  REST API (auth, admin, operations, insights, live, cron, surveys)
 public/                    SPA (vanilla JS modules, no build step), Afaan Oromoo + English
 scripts/                   migrate.js · seed-demo.js · e2e.js
 test/                      node:test API suite (isolated schema per suite)

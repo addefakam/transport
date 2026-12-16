@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { AppError, forbidden, sha256, settingNum } from './util.js';
 
-export const ROLES = ['station_admin', 'payment_officer', 'field_inspector', 'system_admin'];
+export const ROLES = ['station_admin', 'payment_officer', 'field_inspector', 'system_admin', 'surveyor'];
 
 /** Permission matrix. Every API route declares the permission it needs. */
 export const PERMISSIONS = {
@@ -29,7 +29,13 @@ export const PERMISSIONS = {
   'users.manage': ['system_admin'],
   'settings.manage': ['system_admin'],
   'backups.manage': ['system_admin'],
-  'staff.view': ['station_admin', 'system_admin']
+  'staff.view': ['station_admin', 'system_admin'],
+  // City-wide transport provider survey
+  'survey.create': ['station_admin', 'field_inspector', 'surveyor'],
+  'survey.view.own': ['field_inspector', 'surveyor'],
+  'survey.view.all': ['station_admin'],
+  'survey.manage': ['station_admin'],
+  'survey.stats': ['station_admin']
 };
 
 export function can(role, perm) {

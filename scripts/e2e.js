@@ -24,7 +24,7 @@ await init();
 const PW = 'E2eTest2026';
 const mk = (u, n, r) => ctx.db.run(`INSERT INTO users(username,full_name,role,password_hash,active,must_change_password,created_at) VALUES (?,?,?,?,true,false,?)`,
   u, n, r, hashPassword(PW), new Date().toISOString());
-await mk('admin', 'Bulchaa E2E', 'station_admin'); await mk('officer', 'Kaffaltii E2E', 'payment_officer'); await mk('inspector', 'Sakatta\'aa E2E', 'field_inspector'); await mk('root', 'Sys E2E', 'system_admin');
+await mk('admin', 'Bulchaa E2E', 'station_admin'); await mk('officer', 'Kaffaltii E2E', 'payment_officer'); await mk('inspector', 'Sakatta\'aa E2E', 'field_inspector'); await mk('root', 'Sys E2E', 'system_admin'); await mk('surveyor', 'Qorataa E2E', 'surveyor');
 
 const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -163,6 +163,67 @@ try {
   await check('language switch to English works', async () => {
     await A.page.click('.topbar [data-lang=en]');
     await A.page.waitForSelector('text=Reports');
+  });
+
+  // ------------------------------------------------ transport provider survey
+  const Q = await login('surveyor', { width: 390, height: 844 });
+  const fillSurvey = async (name) => {
+    await Q.page.fill('#sv-form [name=provider_name]', name);
+    await Q.page.selectOption('#sv-form [name=provider_type]', 'bajaj');
+    await Q.page.selectOption('#sv-form [name=ownership]', 'individual');
+    await Q.page.fill('#sv-form [name=phone]', '0911 000 222');
+    await Q.page.fill('#sv-form [name=area]', 'Boolee');
+    await Q.page.fill('#sv-form [name=vehicles_total]', '2');
+    await Q.page.fill('#sv-form [name=vehicles_operational]', '2');
+    await Q.page.fill('#sv-form [name=plates]', '3-54321 OR');
+    await Q.page.check('#sv-form [name=has_license]');
+    await Q.page.click('#sv-form .chips label:has-text("Gatii boba")');
+    await Q.page.click('#sv-form .rating label:nth-child(5)');
+  };
+  await check('surveyor lands on the survey form; sidebar shows the survey group', async () => {
+    assert.match(await Q.page.textContent('h1'), /Qorannoo dhiyeessitoota/);
+    assert.equal(await Q.page.locator('.nav-group a').count(), 2);
+  });
+  await check('required fields are checked before sending', async () => {
+    await Q.page.click('#sv-submit');
+    await Q.page.waitForSelector('label.invalid [name=provider_name]');
+  });
+  await check('surveyor records a provider (mobile) and gets a reference number', async () => {
+    await fillSurvey('Baajaajii E2E');
+    await Q.page.click('#sv-submit');
+    await Q.page.waitForSelector('#sv-result .alert-box.good');
+    assert.match(await Q.page.textContent('#sv-result'), /SV-\d{5}/);
+    assert.match(await Q.page.textContent('#sv-result'), /1\/1/, 'plate matched to the station register');
+    await shot(Q.page, 'surveyor-saved');
+  });
+  await check('possible duplicate asks for confirmation', async () => {
+    await fillSurvey('Baajaajii E2E');
+    await Q.page.click('#sv-submit');
+    await Q.page.waitForSelector('.modal #dup-ok');
+    await Q.page.click('.modal [data-close]');
+  });
+  await check('unsaved form survives a reload (draft)', async () => {
+    await Q.page.reload();
+    await Q.page.waitForSelector('#sv-discard');
+    assert.equal(await Q.page.inputValue('#sv-form [name=provider_name]'), 'Baajaajii E2E');
+    await Q.page.click('#sv-discard');
+    assert.equal(await Q.page.inputValue('#sv-form [name=provider_name]'), '');
+  });
+  await check('admin opens the record, sees history, verifies it', async () => {
+    await A.page.click('.topbar [data-lang=om]');
+    await A.page.goto(`${base}/#survey-records`);
+    await A.page.waitForSelector('#sv-list tbody tr');
+    await A.page.click('#sv-list tbody tr:first-child td:nth-child(2)');
+    await A.page.waitForSelector('[data-st="verified"]');
+    await A.page.click('[data-st="verified"]');
+    await A.page.waitForSelector('.page-head .badge-good');
+    assert.match(await A.page.textContent('#main'), /Mirkanaa'e/);
+  });
+  await check('survey statistics render', async () => {
+    await A.page.goto(`${base}/#survey-stats`);
+    await A.page.waitForSelector('#ss-hourly svg');
+    assert.match(await A.page.textContent('.kpi-hero'), /1/);
+    await shot(A.page, 'survey-stats');
   });
 
   // ------------------------------------------------ system administrator

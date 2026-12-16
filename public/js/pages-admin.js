@@ -3,7 +3,7 @@ import { t } from './i18n.js';
 import { get, post, patch, put, html, raw, $, fmtDateTime, fmtNum, toast, errMsg, modal, formData, tableHtml, badge } from './core.js';
 import { can, session } from './app.js';
 
-const ROLES = ['station_admin', 'payment_officer', 'field_inspector', 'system_admin'];
+const ROLES = ['station_admin', 'payment_officer', 'field_inspector', 'surveyor', 'system_admin'];
 
 function showTempPassword(username, pw) {
   modal(t('temp_password'), html`<p>${t('user')}: <b>${username}</b></p><p class="temp-pw mono">${pw}</p><p class="muted small">${t('temp_password_note')}</p>
@@ -65,14 +65,16 @@ export async function settingsPage(main) {
     ['station_name', 'currency'],
     ['exit_cooldown_minutes', 'operating_start_hour', 'operating_end_hour'],
     ['idle_days_threshold', 'revenue_drop_pct', 'officer_low_pct', 'low_service_pct', 'analysis_interval_minutes'],
-    ['session_hours', 'session_idle_minutes', 'max_failed_logins', 'lockout_minutes']
+    ['session_hours', 'session_idle_minutes', 'max_failed_logins', 'lockout_minutes'],
+    ['survey_edit_hours']
   ];
   main.innerHTML = html`<div class="page"><div class="page-head"><h1>${t('settings_title')}</h1></div>
     <form id="sf" class="form">${groups.map((g) => html`<section class="card grid-2">${g.map((k) => html`<label>${t(`set_${k}`)}<input name="${k}" value="${s[k]}" ${raw(['station_name', 'currency'].includes(k) ? 'required' : 'type="number" required')}></label>`)}</section>`)}
+    <section class="card"><label>${t('set_survey_areas')}<textarea name="survey_areas" rows="3" maxlength="4000" placeholder="…">${s.survey_areas || ''}</textarea></label></section>
     <div class="form-actions"><button class="btn btn-primary">${t('save')}</button></div></form></div>`.html;
   $('#sf').addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { await put('/api/admin/settings', formData(e.target)); toast(t('saved'), 'good'); } catch (err) { toast(errMsg(err), 'bad'); }
+    try { await put('/api/admin/settings', { ...formData(e.target), survey_areas: e.target.survey_areas.value }); toast(t('saved'), 'good'); } catch (err) { toast(errMsg(err), 'bad'); }
   });
 }
 

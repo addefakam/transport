@@ -329,6 +329,34 @@ details summary { cursor: pointer; color: var(--brand-2); font-weight: 600; marg
 }
 
 /* ---------------------------------------------------------------- print */
+/* ---- sidebar groups (transport survey) */
+.nav-group { margin: .35rem 0; }
+.nav-group > summary { list-style: none; display: flex; align-items: center; gap: .65rem; padding: .6rem .75rem; border-radius: 9px; cursor: pointer; font-weight: 700; color: var(--text); }
+.nav-group > summary::-webkit-details-marker { display: none; }
+.nav-group > summary::after { content: '▾'; margin-left: auto; color: var(--text-2); transition: transform .15s; }
+.nav-group:not([open]) > summary::after { transform: rotate(-90deg); }
+.nav-group > summary:hover { background: var(--surface-2); }
+.nav-group.has-active > summary { color: var(--brand); }
+.sidebar .nav-group a.sub { padding-left: 2.35rem; font-size: .95rem; }
+
+/* ---- survey */
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+.survey-page .card h2 { display: flex; align-items: center; gap: .5rem; }
+.step { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--brand); color: #fff; font-size: .85rem; flex: none; }
+.seg.chips label { font-size: .92rem; }
+.seg.rating label { min-width: 3.2rem; justify-content: center; }
+label.invalid input, label.invalid select, label.invalid textarea { border-color: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+label.invalid { color: var(--bad); }
+.sticky-actions { position: sticky; bottom: 0; background: linear-gradient(transparent, var(--bg, #f5f7f7) 35%); padding: 1rem 0 .5rem; z-index: 5; }
+.alert-box.info { background: var(--info-bg); color: var(--info); }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.pager { display: flex; align-items: center; justify-content: center; gap: .75rem; padding-top: .75rem; }
+tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--surface-2); }
+.plate-list { display: flex; flex-wrap: wrap; gap: .35rem; }
+ul.changes { margin: 0; padding-left: 1rem; font-size: .88rem; }
+ul.changes s { color: var(--text-2); }
+@media (max-width: 900px) { .grid-4 { grid-template-columns: 1fr 1fr; } }
+
 @media print {
   .topbar, .sidebar, .no-print, #toasts, .btn, .scrim { display: none !important; }
   .main { margin: 0; padding: 0; }
@@ -339,3 +367,4 @@ details summary { cursor: pointer; color: var(--brand-2); font-weight: 600; marg
   .kpi-hero { background: #fff; color: #000; border: 1px solid #999; } .kpi-hero span, .kpi-hero small { color: #333; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.card h2:not(:first-child) { margin-top: 1.1rem; }

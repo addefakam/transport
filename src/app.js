@@ -11,9 +11,10 @@ import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
 import { operationRoutes } from './routes/operations.js';
 import { insightRoutes } from './routes/insights.js';
+import { surveyRoutes } from './routes/surveys.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const INTEGRITY = /TX_IMMUTABLE|AUDIT_APPEND_ONLY|VEHICLE_CHANGE_REQUIRES_APPROVAL|VEHICLE_HISTORY_PRESERVED|ADJ_IMMUTABLE/;
+const INTEGRITY = /TX_IMMUTABLE|AUDIT_APPEND_ONLY|VEHICLE_CHANGE_REQUIRES_APPROVAL|VEHICLE_HISTORY_PRESERVED|ADJ_IMMUTABLE|SURVEY_HISTORY_PRESERVED/;
 
 /**
  * @param {object} opts
@@ -65,6 +66,7 @@ export function createApp(opts = {}) {
   api.use('/admin', adminRoutes(ctx));
   api.use(operationRoutes(ctx));
   api.use(insightRoutes(ctx));
+  api.use(surveyRoutes(ctx));
   api.use((req, res, next) => next(new AppError(404, 'NOT_FOUND', 'API endpoint not found')));
   app.use('/api', api);
 

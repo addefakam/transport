@@ -14,7 +14,7 @@ pg.types.setTypeParser(1082, (v) => v); // date → 'YYYY-MM-DD'
 pg.types.setTypeParser(1184, (v) => new Date(v).toISOString()); // timestamptz
 pg.types.setTypeParser(1114, (v) => new Date(`${v}Z`).toISOString()); // timestamp
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** Convert `?` placeholders (outside quotes) to $1, $2, … */
 export function toPg(sql) {
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL,
   full_name TEXT NOT NULL,
   phone TEXT,
-  role TEXT NOT NULL CHECK (role IN ('station_admin','payment_officer','field_inspector','system_admin')),
+  role TEXT NOT NULL CONSTRAINT users_role_check CHECK (role IN ('station_admin','payment_officer','field_inspector','system_admin','surveyor')),
   password_hash TEXT NOT NULL,
   active BOOLEAN NOT NULL DEFAULT true,
   must_change_password BOOLEAN NOT NULL DEFAULT true,
@@ -102,6 +102,9 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_username ON users (lower(username));
+-- v3: surveyor role (upgrade the constraint on existing databases)
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('station_admin','payment_officer','field_inspector','system_admin','surveyor'));
 
 CREATE TABLE IF NOT EXISTS sessions (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -319,6 +322,69 @@ CREATE TABLE IF NOT EXISTS audit_log (
   hash TEXT NOT NULL
 );
 
+-- City-wide survey (census) of transport providers.
+CREATE TABLE IF NOT EXISTS transport_surveys (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  provider_name TEXT NOT NULL,
+  provider_type TEXT NOT NULL,
+  ownership TEXT NOT NULL,
+  association_name TEXT,
+  license_no TEXT,
+  license_key TEXT,
+  contact_person TEXT,
+  phone TEXT,
+  phone_key TEXT,
+  area TEXT NOT NULL,
+  locality TEXT,
+  lat DOUBLE PRECISION, lng DOUBLE PRECISION, gps_accuracy DOUBLE PRECISION,
+  vehicles_total INTEGER NOT NULL CHECK (vehicles_total >= 0),
+  vehicles_operational INTEGER NOT NULL CHECK (vehicles_operational >= 0 AND vehicles_operational <= vehicles_total),
+  seats_total INTEGER CHECK (seats_total >= 0),
+  avg_vehicle_age NUMERIC(5,1),
+  drivers INTEGER CHECK (drivers >= 0),
+  staff_total INTEGER CHECK (staff_total >= 0),
+  staff_female INTEGER CHECK (staff_female >= 0),
+  routes_served TEXT,
+  days_per_week SMALLINT CHECK (days_per_week BETWEEN 0 AND 7),
+  start_hour SMALLINT CHECK (start_hour BETWEEN 0 AND 23),
+  end_hour SMALLINT CHECK (end_hour BETWEEN 0 AND 23),
+  trips_per_vehicle_day NUMERIC(6,1),
+  avg_fare NUMERIC(10,2),
+  daily_passengers INTEGER CHECK (daily_passengers >= 0),
+  has_license BOOLEAN NOT NULL DEFAULT false,
+  license_expiry DATE,
+  has_insurance BOOLEAN NOT NULL DEFAULT false,
+  plates JSONB NOT NULL DEFAULT '[]',
+  challenges JSONB NOT NULL DEFAULT '[]',
+  satisfaction SMALLINT CHECK (satisfaction BETWEEN 1 AND 5),
+  needs TEXT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted','verified','archived')),
+  status_note TEXT,
+  surveyor_id INTEGER NOT NULL REFERENCES users(id),
+  surveyed_at TIMESTAMPTZ NOT NULL,
+  local_date DATE NOT NULL,
+  updated_at TIMESTAMPTZ,
+  updated_by INTEGER REFERENCES users(id),
+  version INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS ix_survey_date ON transport_surveys(local_date);
+CREATE INDEX IF NOT EXISTS ix_survey_area ON transport_surveys(area);
+CREATE INDEX IF NOT EXISTS ix_survey_license ON transport_surveys(license_key);
+CREATE INDEX IF NOT EXISTS ix_survey_phone ON transport_surveys(phone_key);
+
+-- Every edit / status change of a survey record (who, when, what changed).
+CREATE TABLE IF NOT EXISTS survey_revisions (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  survey_id INTEGER NOT NULL REFERENCES transport_surveys(id),
+  version INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  changes JSONB,
+  changed_by INTEGER NOT NULL REFERENCES users(id),
+  changed_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_survey_rev ON survey_revisions(survey_id);
+
 CREATE TABLE IF NOT EXISTS backups (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   file TEXT NOT NULL,
@@ -369,6 +435,10 @@ DROP TRIGGER IF EXISTS trg_vehicle_guard ON vehicles;
 CREATE TRIGGER trg_vehicle_guard BEFORE UPDATE ON vehicles FOR EACH ROW EXECUTE FUNCTION fn_vehicle_guard();
 DROP TRIGGER IF EXISTS trg_vehicle_no_delete ON vehicles;
 CREATE TRIGGER trg_vehicle_no_delete BEFORE DELETE ON vehicles FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('VEHICLE_HISTORY_PRESERVED: vehicles cannot be deleted, retire them instead');
+DROP TRIGGER IF EXISTS trg_survey_no_delete ON transport_surveys;
+CREATE TRIGGER trg_survey_no_delete BEFORE DELETE ON transport_surveys FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('SURVEY_HISTORY_PRESERVED: survey records cannot be deleted, archive them instead');
+DROP TRIGGER IF EXISTS trg_survey_rev_immutable ON survey_revisions;
+CREATE TRIGGER trg_survey_rev_immutable BEFORE UPDATE OR DELETE ON survey_revisions FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('SURVEY_HISTORY_PRESERVED');
 DROP TRIGGER IF EXISTS trg_audit_no_update ON audit_log;
 CREATE TRIGGER trg_audit_no_update BEFORE UPDATE OR DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('AUDIT_APPEND_ONLY');
 DROP TRIGGER IF EXISTS trg_audit_no_truncate ON audit_log;
@@ -389,7 +459,9 @@ export const DEFAULT_SETTINGS = {
   max_failed_logins: '5',
   lockout_minutes: '15',
   operating_start_hour: '5',
-  operating_end_hour: '21'
+  operating_end_hour: '21',
+  survey_areas: '',
+  survey_edit_hours: '48'
 };
 
 /** Create / upgrade the schema. Idempotent and safe to run concurrently. */
