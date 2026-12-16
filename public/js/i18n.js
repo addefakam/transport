@@ -162,7 +162,7 @@ const en = {
 Object.assign(om, {
   nav_survey_group: 'Qorannoo Geejjibaa', nav_survey: 'Qorannoo haaraa', nav_survey_records: 'Galmee qorannoo', nav_survey_stats: 'Xiinxala qorannoo',
   role_surveyor: 'Qorataa (Surveyor)', back: 'Duubatti', required: 'barbaachisaa dha', sv_edit: 'Sirreessi',
-  sv_title: 'Qorannoo dhiyeessitoota geejjibaa', sv_help: 'Dhiyeessaa geejjibaa magaalaa keessatti tajaajilu hunda — dhuunfaa, waldaa, dhaabbata fi mootummaa — galmeessi.',
+  sv_title: 'Qorannoo dhiyeessitoota geejjibaa', sv_help: 'Dhiyeessitoota geejjibaa dhuunfaa magaalaa keessatti tajaajilan hunda galmeessi.',
   sv_edit_title: 'Galmee qorannoo sirreessi',
   sv_sec_identity: 'Eenyummaa dhiyeessaa', sv_sec_location: 'Bakka', sv_sec_fleet: 'Konkolaattota (fliitii)', sv_sec_staff: 'Hojjettoota',
   sv_sec_ops: 'Hojii fi tajaajila', sv_sec_compliance: 'Hayyama fi inshuraansii', sv_sec_feedback: 'Rakkoolee fi yaada',
@@ -205,7 +205,7 @@ Object.assign(om, {
 Object.assign(en, {
   nav_survey_group: 'Transport survey', nav_survey: 'New survey', nav_survey_records: 'Survey records', nav_survey_stats: 'Survey statistics',
   role_surveyor: 'Surveyor', back: 'Back', required: 'required', sv_edit: 'Edit',
-  sv_title: 'Transport provider survey', sv_help: 'Record every transport provider operating in the city — individuals, associations, companies and government.',
+  sv_title: 'Transport provider survey', sv_help: 'Record every individually owned (private) transport provider operating in the city.',
   sv_edit_title: 'Edit survey record',
   sv_sec_identity: 'Provider identity', sv_sec_location: 'Location', sv_sec_fleet: 'Fleet', sv_sec_staff: 'Staff', sv_sec_ops: 'Operations & service',
   sv_sec_compliance: 'Licensing & insurance', sv_sec_feedback: 'Challenges & feedback',

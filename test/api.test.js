@@ -553,7 +553,7 @@ describe('transport provider survey', () => {
   let t;
   let sv; let sv2;
   const base = (o = {}) => ({
-    provider_name: 'Waldaa Taaksii Abdii', provider_type: 'minibus_taxi', ownership: 'association', association_name: 'Waldaa Geejjiba Adaamaa',
+    provider_name: 'Waldaa Taaksii Abdii', provider_type: 'minibus_taxi', ownership: 'individual', association_name: 'Waldaa Geejjiba Adaamaa',
     license_no: 'LIC-001/26', contact_person: 'Abdii Tolaa', phone: '0911 223344', area: 'Boolee', locality: 'Ganda 05',
     lat: 8.54, lng: 39.27, gps_accuracy: 10, vehicles_total: 20, vehicles_operational: 16, seats_total: 240, avg_vehicle_age: 9,
     drivers: 22, staff_total: 30, staff_female: 6, routes_served: 'Posta – Fiigaa', days_per_week: 7, start_hour: 6, end_hour: 20,
@@ -587,6 +587,10 @@ describe('transport provider survey', () => {
     assert.equal((await sv.post('/api/surveys', base({ vehicles_operational: 30 }))).body.error.field, 'vehicles_operational');
     assert.equal((await sv.post('/api/surveys', base({ challenges: ['nope'] }))).body.error.field, 'challenges');
     assert.equal((await sv.post('/api/surveys', base({ satisfaction: 9 }))).body.error.field, 'satisfaction');
+    // individually owned providers only
+    for (const ownership of ['association', 'company', 'government']) {
+      assert.equal((await sv.post('/api/surveys', base({ ownership }))).body.error.code, 'ONLY_INDIVIDUAL');
+    }
   });
 
   test('possible duplicates (same licence / phone / name+area) need confirmation', async () => {
@@ -605,7 +609,7 @@ describe('transport provider survey', () => {
       license_no: null, phone: '0922 000111', area: 'Lugoo', vehicles_total: 1, vehicles_operational: 1, seats_total: 3, drivers: 1, staff_total: 1, staff_female: 0,
       has_license: false, has_insurance: false, plates: '', challenges: ['fuel_price'], satisfaction: 2, start_hour: 18, end_hour: 2, trips_per_vehicle_day: 20, avg_fare: 10, daily_passengers: 60 }));
     assert.equal(r1.status, 201, JSON.stringify(r1.body));
-    const r2 = await t.admin.post('/api/surveys', base({ provider_name: 'Awtoobisii Magaalaa', provider_type: 'city_bus', ownership: 'government', license_no: 'GOV-7',
+    const r2 = await t.admin.post('/api/surveys', base({ provider_name: 'Awtoobisii Magaalaa', provider_type: 'city_bus', ownership: 'individual', license_no: 'GOV-7',
       phone: null, area: 'Boolee', vehicles_total: 10, vehicles_operational: 9, seats_total: 600, challenges: [], satisfaction: 4, has_license: true, license_expiry: '2026-01-31' }));
     assert.equal(r2.status, 201, JSON.stringify(r2.body));
   });

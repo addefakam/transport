@@ -31,7 +31,6 @@ export async function surveyPage(main, { params, onCleanup }) {
         <div class="grid-2">
           ${txt('provider_name', 'required maxlength="160" autocomplete="off"')}
           <label>${t('sv_provider_type')}<select name="provider_type" required><option value="">—</option>${meta.PROVIDER_TYPES.map((k) => html`<option value="${k}">${t(`pt_${k}`)}</option>`)}</select></label>
-          <label>${t('sv_ownership')}<select name="ownership" required><option value="">—</option>${meta.OWNERSHIP.map((k) => html`<option value="${k}">${t(`own_${k}`)}</option>`)}</select></label>
           ${txt('association_name', 'maxlength="160"')}
           ${txt('contact_person', 'maxlength="120"')}
           ${txt('phone', 'type="tel" inputmode="tel" maxlength="30" placeholder="09…"')}
@@ -147,7 +146,7 @@ export async function surveyPage(main, { params, onCleanup }) {
   const submit = async (confirmDuplicate = false) => {
     const body = { ...collect(), ...(confirmDuplicate ? { confirm_duplicate: true } : {}) };
     // Required fields checked here first for a fast, clear message.
-    for (const k of ['provider_name', 'provider_type', 'ownership', 'area', 'vehicles_total']) {
+    for (const k of ['provider_name', 'provider_type', 'area', 'vehicles_total']) {
       if (body[k] === '' || body[k] == null) { markInvalid(k); toast(`${t(`sv_${k}`)} — ${t('required')}`, 'bad'); return; }
     }
     saveNow(); // keep a copy until the server confirms
@@ -261,7 +260,7 @@ async function surveyDetail(main, id) {
         ${manage && s.status !== 'submitted' ? html`<button class="btn btn-ghost" data-st="submitted">${t('sv_restore')}</button>` : ''}
       </div></div>
     <div class="grid-2">
-      <section class="card"><h2>${t('sv_sec_identity')}</h2>${dl(['provider_type', 'ownership', 'association_name', 'contact_person', 'phone'])}
+      <section class="card"><h2>${t('sv_sec_identity')}</h2>${dl(['provider_type', 'association_name', 'contact_person', 'phone'])}
         <h2>${t('sv_sec_location')}</h2>${dl(['area', 'locality'])}
         ${s.lat != null ? html`<p class="small">${t('sv_coords')}: <a href="https://www.openstreetmap.org/?mlat=${s.lat}&mlon=${s.lng}#map=17/${s.lat}/${s.lng}" target="_blank" rel="noopener noreferrer">${s.lat}, ${s.lng}</a> (±${fmtNum(s.gps_accuracy)} m)</p>` : ''}</section>
       <section class="card"><h2>${t('sv_sec_fleet')}</h2>${dl(['vehicles_total', 'vehicles_operational', 'seats_total', 'avg_vehicle_age'])}
@@ -341,8 +340,7 @@ export async function surveyStatsPage(main, { onCleanup }) {
       <section class="card"><h2>${t('sv_hourly')}</h2><div id="ss-hourly"></div></section>
       <div class="grid-2">
         <section class="card"><h2>${t('sv_challenges_chart')}</h2><div id="ss-ch"></div></section>
-        <section class="card"><h2>${t('sv_by_ownership')}</h2><div id="ss-own"></div>
-          <h2>${t('sv_sat_dist')}</h2><div id="ss-sat"></div></section>
+        <section class="card"><h2>${t('sv_sat_dist')}</h2><div id="ss-sat"></div></section>
       </div>
       <section class="card"><h2>${t('sv_by_type')}</h2>${tableHtml([
         { label: t('sv_provider_type'), render: (r) => t(`pt_${r.k}`) }, { label: t('kpi_providers'), num: true, render: (r) => fmtNum(r.providers) },
@@ -365,7 +363,6 @@ export async function surveyStatsPage(main, { onCleanup }) {
       hBars($('#ss-type'), { data: s.by_type, value: (r) => r.vehicles, label: (r) => t(`pt_${r.k}`), valueFormat: (v) => fmtNum(v), sub: (r) => `${fmtNum(r.providers)} ${t('kpi_providers').toLowerCase()}` });
       hBars($('#ss-area'), { data: s.by_area, value: (r) => r.vehicles, label: (r) => r.k, valueFormat: (v) => fmtNum(v), sub: (r) => `${fmtNum(r.providers)} ${t('kpi_providers').toLowerCase()} · ${t('kpi_licensed').toLowerCase()} ${fmtPct(r.licensed_rate)}` });
       hBars($('#ss-ch'), { data: s.challenges, value: (r) => r.n, label: (r) => t(`ch_${r.k}`), valueFormat: (v) => fmtNum(v), sub: (r) => fmtPct(r.share) });
-      hBars($('#ss-own'), { data: s.by_ownership, value: (r) => r.providers, label: (r) => t(`own_${r.k}`), valueFormat: (v) => fmtNum(v), sub: (r) => `${fmtNum(r.vehicles)} ${t('kpi_fleet').toLowerCase()}` });
       barChart($('#ss-sat'), { data: s.satisfaction, value: (r) => r.n, label: (r) => `${r.k}★`, yFormat: (v) => fmtNum(v), height: 160,
         tipFormat: (r) => `${esc(fmtNum(r.n))} ${esc(t('kpi_providers').toLowerCase())}` });
       barChart($('#ss-hourly'), { data: s.hourly, value: (r) => r.vehicles, label: (r) => String(r.hour).padStart(2, '0'), yFormat: (v) => fmtNum(v),

@@ -170,7 +170,6 @@ try {
   const fillSurvey = async (name) => {
     await Q.page.fill('#sv-form [name=provider_name]', name);
     await Q.page.selectOption('#sv-form [name=provider_type]', 'bajaj');
-    await Q.page.selectOption('#sv-form [name=ownership]', 'individual');
     await Q.page.fill('#sv-form [name=phone]', '0911 000 222');
     await Q.page.fill('#sv-form [name=area]', 'Boolee');
     await Q.page.fill('#sv-form [name=vehicles_total]', '2');

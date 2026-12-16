@@ -305,7 +305,7 @@ for (let i = 0; i < 45; i++) {
     const [, [lo, hi], seats, fare, trips, owns] = mix[type];
     const total = lo + Math.floor(rnd() * (hi - lo + 1));
     const op = Math.max(0, total - (rnd() < 0.3 ? Math.ceil(rnd() * Math.max(1, total * 0.3)) : 0));
-    const ownership = pick(owns);
+    const ownership = 'individual';
     const licensed = rnd() < (ownership === 'individual' ? 0.62 : 0.9);
     const plates = [];
     if (['minibus_taxi', 'midibus'].includes(type) && rnd() < 0.6) {
@@ -316,8 +316,8 @@ for (let i = 0; i < 45; i++) {
     const challenges = SV.CHALLENGES.filter((c) => rnd() < ({ fuel_supply: 0.55, fuel_price: 0.5, road_condition: 0.4, parking_terminal: 0.35, fare_regulation: 0.25, spare_parts: 0.3, traffic_congestion: 0.2, licensing_process: licensed ? 0.1 : 0.45, illegal_competition: 0.15, financing: 0.2 }[c] ?? 0.06));
     const name = ownership === 'individual' ? nm() : `${pick(['Waldaa', 'Dhaabbata', 'Gamtaa'])} ${pick(['Geejjiba', 'Tajaajila', 'Imala'])} ${pick(last)}`;
     const body = {
-      provider_name: ownership === 'government' ? 'Dhaabbata Geejjiba Magaalaa' : name, provider_type: type, ownership,
-      association_name: ownership === 'association' || type === 'bajaj' ? pick(assoc) : null,
+      provider_name: name, provider_type: type, ownership,
+      association_name: ['bajaj', 'minibus_taxi', 'midibus'].includes(type) ? pick(assoc) : null,
       license_no: licensed ? `TR-${Math.floor(10000 + rnd() * 89999)}` : null, contact_person: nm(), phone: `09${Math.floor(10000000 + rnd() * 89999999)}`,
       area: rnd() < 0.97 ? pick(areas) : 'Wanjii', locality: `Ganda ${String(1 + Math.floor(rnd() * 14)).padStart(2, '0')}`,
       lat: +(8.54 + (rnd() - 0.5) * 0.08).toFixed(6), lng: +(39.27 + (rnd() - 0.5) * 0.08).toFixed(6), gps_accuracy: Math.round(4 + rnd() * 20),

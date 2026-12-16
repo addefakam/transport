@@ -8,7 +8,8 @@ import { can } from '../security.js';
 
 export const PROVIDER_TYPES = ['minibus_taxi', 'midibus', 'city_bus', 'intercity_bus', 'bajaj', 'motorcycle_taxi', 'ride_hailing',
   'contract_taxi', 'staff_school_bus', 'light_cargo', 'horse_cart', 'other'];
-export const OWNERSHIP = ['individual', 'association', 'cooperative', 'company', 'government', 'other'];
+// The survey covers individually (privately) owned providers only.
+export const OWNERSHIP = ['individual'];
 export const CHALLENGES = ['fuel_supply', 'fuel_price', 'road_condition', 'traffic_congestion', 'parking_terminal', 'fare_regulation',
   'licensing_process', 'spare_parts', 'financing', 'illegal_competition', 'low_demand', 'safety_security', 'traffic_enforcement'];
 export const STATUSES = ['submitted', 'verified', 'archived'];
@@ -30,7 +31,7 @@ function validate(b) {
   const r = {
     provider_name: str(b.provider_name, { field: 'provider_name', required: true, min: 2, max: 160 }),
     provider_type: b.provider_type,
-    ownership: b.ownership,
+    ownership: b.ownership ?? 'individual',
     association_name: str(b.association_name, { field: 'association_name', max: 160 }),
     license_no: str(b.license_no, { field: 'license_no', max: 60 }),
     contact_person: str(b.contact_person, { field: 'contact_person', max: 120 }),
@@ -64,7 +65,7 @@ function validate(b) {
     notes: str(b.notes, { field: 'notes', max: 2000 })
   };
   if (!PROVIDER_TYPES.includes(r.provider_type)) throw bad('VALIDATION', 'provider_type invalid', { field: 'provider_type' });
-  if (!OWNERSHIP.includes(r.ownership)) throw bad('VALIDATION', 'ownership invalid', { field: 'ownership' });
+  if (!OWNERSHIP.includes(r.ownership)) throw bad('ONLY_INDIVIDUAL', 'Qorannoon kun dhiyeessitoota dhuunfaa qofaaf', { field: 'ownership' });
   if (r.vehicles_operational == null) r.vehicles_operational = r.vehicles_total;
   if (r.vehicles_operational > r.vehicles_total) throw bad('VALIDATION', 'Konkolaataan hojii irra jiru kan waliigalaa caaluu hin danda\'u', { field: 'vehicles_operational' });
   if (r.staff_female != null && r.staff_total != null && r.staff_female > r.staff_total) throw bad('VALIDATION', 'staff_female > staff_total', { field: 'staff_female' });
@@ -248,7 +249,7 @@ export async function surveyStats(ctx, f = {}) {
   const today = localParts(ctx.clock(), ctx.tz).date;
   const q = (sql) => db.all(sql.replace('$W', w), ...args);
   const q1 = async (sql) => (await q(sql))[0];
-  const [totals, byType, byArea, byOwnership, challenges, satisfaction, progress, bySurveyor, plates, hours, configuredAreas] = await Promise.all([
+  const [totals, byType, byArea, challenges, satisfaction, progress, bySurveyor, plates, hours, configuredAreas] = await Promise.all([
     q1(`SELECT COUNT(*) providers, COALESCE(SUM(vehicles_total),0) vehicles, COALESCE(SUM(vehicles_operational),0) operational,
         COALESCE(SUM(seats_total),0) seats, COALESCE(SUM(drivers),0) drivers, COALESCE(SUM(staff_total),0) staff, COALESCE(SUM(staff_female),0) staff_female,
         COALESCE(SUM(daily_passengers),0) daily_passengers,
@@ -268,7 +269,6 @@ export async function surveyStats(ctx, f = {}) {
     q(`SELECT area k, COUNT(*) providers, COALESCE(SUM(vehicles_total),0) vehicles, COALESCE(SUM(seats_total),0) seats,
         COALESCE(SUM(daily_passengers),0) daily_passengers, SUM(CASE WHEN has_license THEN 1 ELSE 0 END) licensed
         FROM transport_surveys s $W GROUP BY area ORDER BY vehicles DESC, providers DESC`),
-    q(`SELECT ownership k, COUNT(*) providers, COALESCE(SUM(vehicles_total),0) vehicles FROM transport_surveys s $W GROUP BY ownership ORDER BY providers DESC`),
     q(`SELECT c k, COUNT(*) n FROM transport_surveys s CROSS JOIN LATERAL jsonb_array_elements_text(s.challenges) c $W GROUP BY c ORDER BY n DESC`),
     q(`SELECT satisfaction k, COUNT(*) n FROM transport_surveys s $W ${w ? 'AND' : 'WHERE'} satisfaction IS NOT NULL GROUP BY satisfaction ORDER BY satisfaction`),
     q(`SELECT local_date d, COUNT(*) n, COALESCE(SUM(vehicles_total),0) vehicles FROM transport_surveys s $W GROUP BY local_date ORDER BY local_date`),
@@ -307,7 +307,6 @@ export async function surveyStats(ctx, f = {}) {
     },
     by_type: byType.map((r) => ({ ...r, avg_fare: r.avg_fare == null ? null : round2(r.avg_fare), avg_trips: r.avg_trips == null ? null : round2(r.avg_trips), licensed_rate: share(r.licensed, r.providers) })),
     by_area: byArea.map((r) => ({ ...r, licensed_rate: share(r.licensed, r.providers) })),
-    by_ownership: byOwnership,
     challenges: challenges.map((c) => ({ ...c, share: share(c.n, T.providers) })),
     satisfaction: [1, 2, 3, 4, 5].map((k) => ({ k, n: satisfaction.find((x) => x.k === k)?.n || 0 })),
     progress: progress.reduce((acc, r) => { const prev = acc.at(-1)?.cumulative || 0; acc.push({ ...r, cumulative: prev + r.n }); return acc; }, []),
