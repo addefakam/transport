@@ -465,6 +465,8 @@ describe('system administration', () => {
     assert.equal(data.format, 'station-export');
     assert.ok(Array.isArray(data.tables.transactions) && data.tables.vehicles.length > 0 && data.tables.audit_log.length > 0);
     assert.equal(data.tables.sessions, undefined);
+    assert.ok(!data.tables.meta.some((m) => m.key === 'initial_admin_password'), 'starting admin password is never exported');
+    assert.ok(await t.ctx.db.one("SELECT 1 FROM meta WHERE key = 'initial_admin_password'"), 'precondition: it exists in the database');
     const list = (await t.sys.get('/api/admin/backups')).body.rows;
     assert.equal(list.length, 1);
     assert.equal((await t.admin.post('/api/admin/backups/export', {}, { raw: true })).status, 403);

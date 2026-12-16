@@ -17,7 +17,8 @@ export async function exportDatabase(ctx, user = null, ip = null) {
   await ctx.db.tx(async (t) => {
     await t.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
     for (const name of EXPORT_TABLES) {
-      const rows = await t.all(`SELECT * FROM ${name} ORDER BY 1`);
+      // never export the bootstrap admin's starting password (kept in meta until first change)
+      const rows = await t.all(name === 'meta' ? "SELECT * FROM meta WHERE key != 'initial_admin_password' ORDER BY 1" : `SELECT * FROM ${name} ORDER BY 1`);
       // Password hashes are kept (salted scrypt) so a restore is complete; photos are base64.
       tables[name] = name === 'inspection_photos' ? rows.map((r) => ({ ...r, data: Buffer.from(r.data).toString('base64') })) : rows;
     }
