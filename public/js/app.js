@@ -97,6 +97,7 @@ function loginView(msg) {
         <h1>${t('login_title')}</h1>
         <p class="muted">${t('login_help')}</p>
         ${msg ? html`<div class="alert-box bad">${msg}</div>` : ''}
+        <div id="initial-login"></div>
         <label>${t('username')}<input name="username" required autocomplete="username" autocapitalize="none" spellcheck="false"></label>
         <label>${t('password')}<input name="password" type="password" required autocomplete="current-password"></label>
         <button class="btn btn-primary btn-block" type="submit">${t('login')}</button>
@@ -104,6 +105,7 @@ function loginView(msg) {
       </form>
     </main>`.html;
   bindLang();
+  showInitialLogin();
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -115,6 +117,28 @@ function loginView(msg) {
     } catch (err) {
       loginView(errMsg(err));
     } finally { btn.disabled = false; }
+  });
+}
+
+// Starting sysadmin sign-in details: the server only returns them until the
+// starting password has been changed.
+async function showInitialLogin() {
+  let c = null;
+  try { c = (await get('/api/auth/initial-login')).credentials; } catch { return; }
+  const box = $('#initial-login');
+  if (!c || !box) return;
+  box.innerHTML = html`<div class="alert-box warn initial-login">
+      <div>${t('initial_login_title')}</div>
+      <dl><dt>${t('username')}</dt><dd><code>${c.username}</code></dd>
+          <dt>${t('password')}</dt><dd><code>${c.password}</code></dd></dl>
+      <small>${t('initial_login_note')}</small>
+      <button type="button" class="btn btn-block" id="use-initial">${t('initial_login_use')}</button>
+    </div>`.html;
+  $('#use-initial').addEventListener('click', () => {
+    const f = $('#login-form');
+    f.username.value = c.username;
+    f.password.value = c.password;
+    f.querySelector('button[type=submit]').focus();
   });
 }
 
