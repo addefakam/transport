@@ -12,6 +12,7 @@ import * as X from '../src/services/exits.js';
 import * as I from '../src/services/inspections.js';
 import { runAnalysis } from '../src/services/alerts.js';
 import * as SV from '../src/services/surveys.js';
+import * as CV from '../src/services/city-vehicles.js';
 
 // Usage: DATABASE_URL=postgres://… npm run seed:demo [-- --force]
 // --force drops every table of this app in the target schema first (DESTROYS DATA).
@@ -337,6 +338,70 @@ for (let i = 0; i < 45; i++) {
     } catch (e) { console.warn('survey skipped:', e.message); }
   }
   console.log(`  survey records: ${made}`);
+}
+
+// ---------------------------------------------------------------- city vehicle register
+{
+  const areas = ['Abbaa Gadaa', 'Boolee', 'Bokkuu Shanan', 'Dabee Solloqqee', 'Lugoo', 'Daaddachaa Araaraa'];
+  const staff = [U.qorataa1, U.qorataa2, U.sakattaa1];
+  // type → [share, makes/models, seats, load kg, fuel]
+  const kinds = {
+    bajaj: [0.34, [['Bajaj', 'RE'], ['TVS', 'King']], 3, null, 'petrol'],
+    minibus_taxi: [0.22, [['Toyota', 'Hiace'], ['Toyota', 'HiAce Commuter'], ['Nissan', 'Urvan']], 12, null, 'diesel'],
+    motorcycle_taxi: [0.1, [['Bajaj', 'Boxer'], ['TVS', 'HLX'], ['Lifan', 'LF150']], 1, null, 'petrol'],
+    midibus: [0.08, [['Isuzu', 'NQR'], ['Toyota', 'Coaster']], 27, null, 'diesel'],
+    contract_taxi: [0.06, [['Toyota', 'Corolla'], ['Hyundai', 'Accent'], ['Suzuki', 'Dzire']], 4, null, 'petrol'],
+    ride_hailing: [0.05, [['Toyota', 'Vitz'], ['Toyota', 'Yaris'], ['BYD', 'E2']], 4, null, 'petrol'],
+    light_cargo: [0.1, [['Isuzu', 'NPR'], ['Toyota', 'Hilux'], ['Sino', 'Howo Light']], 2, 3500, 'diesel'],
+    city_bus: [0.05, [['Isuzu', 'Anbessa'], ['Yutong', 'ZK6']], 60, null, 'diesel']
+  };
+  const types = Object.keys(kinds);
+  const pickType = () => { let x = rnd(); for (const k of types) { x -= kinds[k][0]; if (x <= 0) return k; } return 'bajaj'; };
+  const surveys = await db.all("SELECT id, provider_name, provider_type, contact_person, phone, area, locality, plates FROM transport_surveys WHERE status <> 'archived'");
+  const pool = [...vehicles.map((v) => ({ plate: v.plate, type: 'minibus_taxi' })),
+    ...surveys.flatMap((sv) => sv.plates.map((p) => ({ plate: p, survey: sv })))];
+  const year = Number(TODAY.slice(0, 4));
+  // expiry (per document): ~6% expired, ~5% due within 30 days, ~15% unknown, rest valid
+  const expiry = () => { const x = rnd(); return x < 0.06 ? addDays(TODAY, -1 - Math.floor(rnd() * 300)) : x < 0.11 ? addDays(TODAY, Math.floor(rnd() * 30)) : x < 0.26 ? null : addDays(TODAY, 31 + Math.floor(rnd() * 330)); };
+  const seen = new Set();
+  let made = 0;
+  for (let i = 0; i < 300; i++) {
+    const src = i < pool.length ? pool[i] : null;
+    const type = src?.survey && types.includes(src.survey.provider_type) ? src.survey.provider_type : src?.type || pickType();
+    const [, makes, seats, load, fuel] = kinds[type] || kinds.bajaj;
+    const plate = src?.plate || `${pick(['3', '3', '2', '1'])}-${Math.floor(10000 + rnd() * 89999)} ${pick(['OR', 'OR', 'OR', 'AA'])}`;
+    const key = plate.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const [make, model] = pick(makes);
+    const d = addDays(TODAY, -Math.floor(rnd() * 20));
+    clockNow = at(d, 9 + Math.floor(rnd() * 8), Math.floor(rnd() * 59));
+    if (clockNow > REAL_NOW) clockNow = new Date(REAL_NOW.getTime() - 3600_000);
+    const nDrivers = type === 'bajaj' || type === 'minibus_taxi' ? 1 + Math.floor(rnd() * 2) : 1;
+    const body = {
+      plate, plate_region: plate.split(' ').at(-1), vehicle_type: type, make, model,
+      chassis_no: rnd() < 0.7 ? `${make.slice(0, 3).toUpperCase()}${Math.floor(1e9 + rnd() * 8.9e9)}` : null,
+      engine_no: rnd() < 0.6 ? `E${Math.floor(1e7 + rnd() * 8.9e7)}` : null,
+      year: rnd() < 0.9 ? year - Math.floor(rnd() * rnd() * 30) : null, colour: pick(['Adii', 'Cuquliisa', 'Keelloo', 'Magaala', 'Diimaa', 'Gurraacha']),
+      seats, load_kg: load, fuel: type === 'ride_hailing' && make === 'BYD' ? 'electric' : fuel, condition: pick(['good', 'good', 'fair', 'fair', 'poor']),
+      owner_name: src?.survey ? (src.survey.contact_person || src.survey.provider_name) : nm(),
+      owner_phone: src?.survey?.phone || `09${Math.floor(10000000 + rnd() * 89999999)}`,
+      owner_national_id: rnd() < 0.6 ? `OR-${Math.floor(1000000 + rnd() * 8999999)}` : null,
+      owner_area: src?.survey?.area && areas.includes(src.survey.area) ? src.survey.area : pick(areas),
+      owner_kebele: String(1 + Math.floor(rnd() * 14)).padStart(2, '0'), survey_id: src?.survey?.id ?? null,
+      drivers: Array.from({ length: nDrivers }, () => ({ name: nm(), phone: `09${Math.floor(10000000 + rnd() * 89999999)}`, license_no: `DL-${Math.floor(100000 + rnd() * 899999)}`,
+        license_grade: type === 'motorcycle_taxi' ? '1' : type === 'bajaj' ? '2' : pick(['public_1', 'public_2', '3']), license_expiry: expiry() })),
+      insurance_company: rnd() < 0.8 ? pick(['Oromia Insurance', 'Nyala Insurance', 'Awash Insurance', 'Ethiopian Insurance Corp.']) : null,
+      insurance_expiry: expiry(), inspection_expiry: expiry(), permit_no: rnd() < 0.7 ? `TP-${Math.floor(1000 + rnd() * 8999)}` : null, permit_expiry: expiry(),
+      usual_area: pick(areas), usual_route: pick(['Posta – Fiigaa', 'Magaalaa keessa', 'Buufata – Wanjii', 'Adaamaa – Mojoo', null])
+    };
+    try {
+      const v = await CV.createVehicle(ctx, pick(staff), body, '127.0.0.1');
+      made++;
+      if (rnd() < 0.4 && d < addDays(TODAY, -2)) { clockNow = new Date(clockNow.getTime() + 86400_000); await CV.setVehicleStatus(ctx, admin, v.id, 'verified', null, '127.0.0.1'); }
+    } catch (e) { console.warn('vehicle profile skipped:', e.message); }
+  }
+  console.log(`  vehicle profiles: ${made}`);
 }
 
 // ---------------------------------------------------------------- analysis

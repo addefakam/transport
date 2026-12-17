@@ -155,6 +155,26 @@ Sidebar irratti garee **Qorannoo Geejjibaa** jalatti fuulota sadii:
 
 Gaheen haaraa **Qorataa (surveyor)** qorannoo qofa hojjeta (kan ofii ilaala). Sakatta'aan dirrees qorannoo galmeessuu danda'a.
 
+### Galmee konkolaattota magaalaa (City vehicle register)
+Garee **Qorannoo Geejjibaa** jalatti fuulota sadii dabalataa — konkolaataa geejjibaa magaalaa keessaa **hunda**
+(buufata kan fayyadamus kan hin fayyadamnes) profaayilii guutuu **tokkoon** galmeessuuf:
+
+- **Konkolaataa galmeessi** — gabatee, koodii naannoo, lakkoofsa shaasii (VIN) fi motoraa; gosa, oomishaa, moodeela, bara,
+  halluu, teessoo, fe'umsa, boba'aa, haala; abbaa (maqaa, bilbila, ID, kutaa magaalaa, ganda — galmee qorannoo dhiyeessaa
+  wajjin walqabachiisuu ni danda'ama); konkolaachiftoota (hanga 10, hayyama fi guyyaa xumuraa); sanadoota (inshuraansii,
+  qorannoo waggaa/boloo, hayyama geejjibaa fi guyyaa xumuraa); bakka/karaa hojii; suuraa fuula duraa fi cinaa.
+  Unki bilbila irratti hojjeta, draft ni eegama.
+- **Konkolaataan tokko lama hin galmaa'u**: gabatee, shaasii ykn motorri walfakkaatu (qubee guddaa/xiqqaa fi iddoo duwwaa
+  osoo hin ilaalin) galmee duraa agarsiisee ni dida. Profaayiliin hin haqamu — archive qofa; jijjiiramni hundi seenaa keessatti hafa.
+- Buufata irratti galmaa'uun ofumaan (gabateedhaan) ni mul'ata; galmee qorannoo dhiyeessaa irraa
+  "Konkolaataa dhiyeessaa kanaa galmeessi" jedhu cuqaasuun abbaan ofumaan guutama; unka qorannoo irratti gabatee galmee kana keessaa filachuun ni danda'ama.
+- **Galmee konkolaattotaa** — barbaacha (gabatee, abbaa, oomishaa, shaasii…), calalii (gosa, kutaa, haala sanadaa, haala), CSV.
+- **Xiinxala konkolaattotaa** — gosaan, kutaa magaalaatiin, umuriin, boba'aan, haalaan; haala sanadootaa
+  (sirrii / guyyaa 30 keessatti / irra darbe / hin beekamu) fi tarree sanadoota **irra darbanii fi dhiyaatti xumuramanii**
+  (hayyama konkolaachisaa dabalatee). Guyyaan hin galmoofne "hin beekamu" malee "irra darbe" hin lakkaa'amu.
+
+API: `/api/city-vehicles` (`POST`, `GET`, `/:id`, `PUT /:id`, `/:id/status`, `/:id/photo/front|side`, `/lookup`, `/alerts`, `/stats`, `/export.csv`, `/meta`).
+
 ### Beeksisa ofumaan (alerts)
 Galii gadi bu'u (sa'aatii walfakkaataa guyyoota 7 wajjin), hojjetaa transaction xiqqaa galmeessu (hiriyoota fi seenaa isaa wajjin),
 konkolaataa guyyoota N tajaajila hin kennine, transaction irra deddeebi'amu, gaaffii/mirkaneessa sirreeffamaa,
@@ -175,6 +195,9 @@ kallattii ala socho'uu, garaagarummaa sakatta'iinsaa, konkolaataa hin galmoofne.
 | Qorannoo geejjibaa: galmeessuu | ✔ | – | ✔ | ✔ | – |
 | Qorannoo: galmee ilaaluu | hunda | – | kan ofii | kan ofii | – |
 | Qorannoo: mirkaneessuu / archive / xiinxala / CSV | ✔ | – | – | – | – |
+| Konkolaataa magaalaa: galmeessuu | ✔ | – | ✔ | ✔ | – |
+| Konkolaataa magaalaa: galmee ilaaluu | hunda | – | kan ofii | kan ofii | – |
+| Konkolaataa magaalaa: mirkaneessuu / archive / xiinxala / CSV | ✔ | – | – | – | – |
 | Fayyadamtoota, qindaa'ina, export daataa | – | – | – | – | ✔ |
 | Audit trail | ✔ | – | – | – | ✔ |
 
