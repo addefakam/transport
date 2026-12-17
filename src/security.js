@@ -35,7 +35,13 @@ export const PERMISSIONS = {
   'survey.view.own': ['field_inspector', 'surveyor'],
   'survey.view.all': ['station_admin'],
   'survey.manage': ['station_admin'],
-  'survey.stats': ['station_admin']
+  'survey.stats': ['station_admin'],
+  // City-wide vehicle register (one profile per vehicle)
+  'fleet.create': ['station_admin', 'field_inspector', 'surveyor'],
+  'fleet.view.own': ['field_inspector', 'surveyor'],
+  'fleet.view.all': ['station_admin'],
+  'fleet.manage': ['station_admin'],
+  'fleet.stats': ['station_admin']
 };
 
 export function can(role, perm) {

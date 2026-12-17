@@ -14,7 +14,7 @@ pg.types.setTypeParser(1082, (v) => v); // date → 'YYYY-MM-DD'
 pg.types.setTypeParser(1184, (v) => new Date(v).toISOString()); // timestamptz
 pg.types.setTypeParser(1114, (v) => new Date(`${v}Z`).toISOString()); // timestamp
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** Convert `?` placeholders (outside quotes) to $1, $2, … */
 export function toPg(sql) {
@@ -385,6 +385,73 @@ CREATE TABLE IF NOT EXISTS survey_revisions (
 );
 CREATE INDEX IF NOT EXISTS ix_survey_rev ON survey_revisions(survey_id);
 
+-- City-wide vehicle register: one profile per vehicle (station or not).
+CREATE TABLE IF NOT EXISTS city_vehicles (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  plate TEXT NOT NULL,
+  plate_key TEXT NOT NULL,
+  plate_region TEXT,
+  chassis_no TEXT, chassis_key TEXT,
+  engine_no TEXT, engine_key TEXT,
+  vehicle_type TEXT NOT NULL,
+  make TEXT, model TEXT,
+  year SMALLINT CHECK (year BETWEEN 1950 AND 2200),
+  colour TEXT,
+  seats INTEGER CHECK (seats >= 0),
+  load_kg INTEGER CHECK (load_kg >= 0),
+  fuel TEXT CHECK (fuel IN ('petrol','diesel','electric','hybrid','other')),
+  owner_name TEXT NOT NULL,
+  owner_phone TEXT, owner_phone_key TEXT,
+  owner_national_id TEXT,
+  owner_area TEXT NOT NULL,
+  owner_kebele TEXT,
+  survey_id INTEGER REFERENCES transport_surveys(id),
+  drivers JSONB NOT NULL DEFAULT '[]',
+  insurance_company TEXT,
+  insurance_expiry DATE,
+  inspection_expiry DATE,
+  permit_no TEXT,
+  permit_expiry DATE,
+  usual_area TEXT,
+  usual_route TEXT,
+  condition TEXT CHECK (condition IN ('good','fair','poor')),
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'submitted' CHECK (status IN ('submitted','verified','archived')),
+  status_note TEXT,
+  registered_by INTEGER NOT NULL REFERENCES users(id),
+  registered_at TIMESTAMPTZ NOT NULL,
+  local_date DATE NOT NULL,
+  updated_at TIMESTAMPTZ,
+  updated_by INTEGER REFERENCES users(id),
+  version INTEGER NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_cv_plate ON city_vehicles(plate_key) WHERE status <> 'archived';
+CREATE INDEX IF NOT EXISTS ix_cv_chassis ON city_vehicles(chassis_key);
+CREATE INDEX IF NOT EXISTS ix_cv_engine ON city_vehicles(engine_key);
+CREATE INDEX IF NOT EXISTS ix_cv_owner_phone ON city_vehicles(owner_phone_key);
+CREATE INDEX IF NOT EXISTS ix_cv_type ON city_vehicles(vehicle_type);
+CREATE INDEX IF NOT EXISTS ix_cv_area ON city_vehicles(owner_area);
+CREATE INDEX IF NOT EXISTS ix_cv_survey ON city_vehicles(survey_id);
+
+CREATE TABLE IF NOT EXISTS city_vehicle_revisions (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  vehicle_id INTEGER NOT NULL REFERENCES city_vehicles(id),
+  version INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  changes JSONB,
+  changed_by INTEGER NOT NULL REFERENCES users(id),
+  changed_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_cv_rev ON city_vehicle_revisions(vehicle_id);
+
+CREATE TABLE IF NOT EXISTS city_vehicle_photos (
+  vehicle_id INTEGER NOT NULL REFERENCES city_vehicles(id),
+  slot TEXT NOT NULL CHECK (slot IN ('front','side')),
+  mime TEXT NOT NULL,
+  data BYTEA NOT NULL,
+  PRIMARY KEY (vehicle_id, slot)
+);
+
 CREATE TABLE IF NOT EXISTS backups (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   file TEXT NOT NULL,
@@ -439,6 +506,10 @@ DROP TRIGGER IF EXISTS trg_survey_no_delete ON transport_surveys;
 CREATE TRIGGER trg_survey_no_delete BEFORE DELETE ON transport_surveys FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('SURVEY_HISTORY_PRESERVED: survey records cannot be deleted, archive them instead');
 DROP TRIGGER IF EXISTS trg_survey_rev_immutable ON survey_revisions;
 CREATE TRIGGER trg_survey_rev_immutable BEFORE UPDATE OR DELETE ON survey_revisions FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('SURVEY_HISTORY_PRESERVED');
+DROP TRIGGER IF EXISTS trg_cv_no_delete ON city_vehicles;
+CREATE TRIGGER trg_cv_no_delete BEFORE DELETE ON city_vehicles FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('CITY_VEHICLE_HISTORY_PRESERVED: vehicle profiles cannot be deleted, archive them instead');
+DROP TRIGGER IF EXISTS trg_cv_rev_immutable ON city_vehicle_revisions;
+CREATE TRIGGER trg_cv_rev_immutable BEFORE UPDATE OR DELETE ON city_vehicle_revisions FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('CITY_VEHICLE_HISTORY_PRESERVED');
 DROP TRIGGER IF EXISTS trg_audit_no_update ON audit_log;
 CREATE TRIGGER trg_audit_no_update BEFORE UPDATE OR DELETE ON audit_log FOR EACH ROW EXECUTE FUNCTION fn_raise_immutable('AUDIT_APPEND_ONLY');
 DROP TRIGGER IF EXISTS trg_audit_no_truncate ON audit_log;

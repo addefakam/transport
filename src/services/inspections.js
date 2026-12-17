@@ -3,7 +3,7 @@
 // Photos are stored in Postgres (serverless functions have no persistent disk).
 import { audit } from '../audit.js';
 import { publish } from '../live.js';
-import { bad, localParts, notFound, num, plateKey, str, validatePlate } from '../util.js';
+import { bad, localParts, notFound, num, parsePhoto, plateKey, str, validatePlate } from '../util.js';
 import { raiseAlert } from './alerts.js';
 
 export const FINDING_LABELS = {
@@ -16,17 +16,6 @@ export const FINDING_LABELS = {
 };
 const label = (findings) => findings.map((f) => ({ ...f, label: FINDING_LABELS[f.code] }));
 
-function parsePhoto(dataUrl) {
-  if (!dataUrl) return null;
-  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
-  if (!m) throw bad('INVALID_PHOTO', 'Suuraan sirrii miti');
-  const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 3 * 1024 * 1024) throw bad('PHOTO_TOO_LARGE', 'Suuraan baay\'ee guddaa dha');
-  const sig = buf.subarray(0, 4).toString('hex');
-  const okSig = (m[1] === 'jpeg' && sig.startsWith('ffd8')) || (m[1] === 'png' && sig === '89504e47') || (m[1] === 'webp' && buf.subarray(8, 12).toString() === 'WEBP');
-  if (!okSig) throw bad('INVALID_PHOTO', 'Suuraan sirrii miti');
-  return { mime: `image/${m[1]}`, data: buf };
-}
 
 export async function createInspection(ctx, user, body, ip) {
   const { plate, key } = validatePlate(body.plate);

@@ -119,3 +119,19 @@ export async function loadSettings(db) {
   const s = await getSettings(db);
   return { ...s, num: (k, fb) => { const n = Number(s[k]); return Number.isFinite(n) ? n : fb; } };
 }
+
+/** Photo sent as a data URL → {mime, data}; checks type, magic bytes and size (≤ 3 MB). */
+export function parsePhoto(dataUrl) {
+  if (!dataUrl) return null;
+  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
+  if (!m) throw bad('INVALID_PHOTO', 'Suuraan sirrii miti');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > 3 * 1024 * 1024) throw bad('PHOTO_TOO_LARGE', 'Suuraan baay\'ee guddaa dha');
+  const sig = buf.subarray(0, 4).toString('hex');
+  const okSig = (m[1] === 'jpeg' && sig.startsWith('ffd8')) || (m[1] === 'png' && sig === '89504e47') || (m[1] === 'webp' && buf.subarray(8, 12).toString() === 'WEBP');
+  if (!okSig) throw bad('INVALID_PHOTO', 'Suuraan sirrii miti');
+  return { mime: `image/${m[1]}`, data: buf };
+}
+
+/** Matching key of a chassis (VIN) or engine number: uppercase letters and digits only. */
+export const vinKey = (v) => (v ? String(v).toUpperCase().replace(/[^A-Z0-9]/g, '') || null : null);
