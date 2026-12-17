@@ -5,6 +5,7 @@ import * as ops from './pages-ops.js';
 import * as ins from './pages-insight.js';
 import * as adm from './pages-admin.js';
 import * as sv from './pages-survey.js';
+import * as fl from './pages-fleet.js';
 
 const state = { user: null, station: '', stream: null, listeners: new Set() };
 export const session = state;
@@ -27,6 +28,10 @@ const PAGES = {
   survey: { icon: '✎', label: 'nav_survey', group: 'survey', perms: ['survey.create'], render: sv.surveyPage },
   'survey-records': { icon: '☰', label: 'nav_survey_records', group: 'survey', perms: ['survey.view.all', 'survey.view.own'], render: sv.surveyRecordsPage },
   'survey-stats': { icon: '◔', label: 'nav_survey_stats', group: 'survey', perms: ['survey.stats'], render: sv.surveyStatsPage },
+  // City vehicle register (same sidebar group): one profile per vehicle
+  fleet: { icon: '⛍', label: 'nav_fleet', group: 'survey', perms: ['fleet.create'], render: fl.fleetPage },
+  'fleet-records': { icon: '☷', label: 'nav_fleet_records', group: 'survey', perms: ['fleet.view.all', 'fleet.view.own'], render: fl.fleetRecordsPage },
+  'fleet-stats': { icon: '◑', label: 'nav_fleet_stats', group: 'survey', perms: ['fleet.stats'], render: fl.fleetStatsPage },
   users: { icon: '☺', label: 'nav_users', perms: ['users.manage'], render: adm.usersPage },
   settings: { icon: '⚙', label: 'nav_settings', perms: ['settings.manage'], render: adm.settingsPage },
   backups: { icon: '⛁', label: 'nav_backups', perms: ['backups.manage'], render: adm.backupsPage },

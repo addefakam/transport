@@ -45,6 +45,7 @@ export async function surveyPage(main, { params, onCleanup }) {
       <section class="card form"><h2><span class="step">3</span>${t('sv_sec_fleet')}</h2>
         <div class="grid-4">${num('vehicles_total', 'required step="1"')}${num('vehicles_operational', 'step="1"')}${num('seats_total', 'step="1"')}${num('avg_vehicle_age', 'step="0.5" max="80"')}</div>
         <label>${t('sv_plates')}<textarea name="plates" rows="3" placeholder="3-12345 OR, 3-22222 OR" autocapitalize="characters" spellcheck="false"></textarea><small class="muted">${t('sv_plates_help')}</small></label>
+        ${can('fleet.create') || can('fleet.view.all') ? html`<label>${t('fl_pick_plate')}<input id="sv-plate-pick" list="sv-plate-list" autocomplete="off" autocapitalize="characters" placeholder="3-…"><datalist id="sv-plate-list"></datalist></label>` : ''}
       </section>
       <section class="card form"><h2><span class="step">4</span>${t('sv_sec_staff')}</h2>
         <div class="grid-3">${num('drivers', 'step="1"')}${num('staff_total', 'step="1"')}${num('staff_female', 'step="1"')}</div></section>
@@ -124,6 +125,26 @@ export async function surveyPage(main, { params, onCleanup }) {
     window.addEventListener('pagehide', onHide);
     document.addEventListener('visibilitychange', onHide);
     onCleanup(() => { window.removeEventListener('pagehide', onHide); document.removeEventListener('visibilitychange', onHide); });
+  }
+
+  // Pick plates from the city vehicle register (typing searches, choosing adds it to the list).
+  const pick = $('#sv-plate-pick');
+  if (pick) {
+    let found = [];
+    pick.addEventListener('input', debounce(async () => {
+      const q = pick.value.trim();
+      if (found.some((v) => v.plate === q)) return;
+      found = q.length >= 2 ? await get(`/api/city-vehicles/lookup?q=${encodeURIComponent(q)}`).catch(() => []) : [];
+      $('#sv-plate-list').innerHTML = found.map((v) => html`<option value="${v.plate}">${[v.make, v.model].filter(Boolean).join(' ')}</option>`.html).join('');
+    }, 250));
+    pick.addEventListener('change', () => {
+      const v = pick.value.trim();
+      if (!found.some((x) => x.plate === v)) return;
+      const cur = f.plates.value.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean);
+      if (!cur.includes(v)) f.plates.value = [...cur, v].join(', ');
+      pick.value = '';
+      f.dispatchEvent(new Event('change'));
+    });
   }
 
   $('#sv-gps').addEventListener('click', () => {
@@ -271,7 +292,10 @@ async function surveyDetail(main, id) {
         ${s.plates.length ? html`<p class="small">${t('sv_station_match')}: <b>${s.station_vehicles.length}</b> / ${s.plates.length}</p>
           <div class="plate-list">${s.plates.map((p) => (regKeys.has(p.toUpperCase().replace(/[^A-Z0-9]/g, ''))
             ? html`<span class="badge badge-good" title="${t('sv_station_match')}">✓ ${p}</span>`
-            : html`<span class="badge badge-neutral" title="${t('sv_not_registered')}">${p}</span>`))}</div>` : html`<p class="muted">—</p>`}</section>
+            : html`<span class="badge badge-neutral" title="${t('sv_not_registered')}">${p}</span>`))}</div>` : html`<p class="muted">—</p>`}
+        <h3>${t('fl_profiles')} <span class="count">${(s.city_vehicles || []).length}</span></h3>
+        ${(s.city_vehicles || []).length ? html`<div class="plate-list">${s.city_vehicles.map((v) => html`<a class="badge badge-info" href="#fleet-records/${v.id}">${v.plate}${v.make ? ` · ${v.make}` : ''}</a>`)}</div>` : ''}
+        ${can('fleet.create') && s.status !== 'archived' ? html`<p><a class="btn btn-sm btn-ghost" href="#fleet/survey/${s.id}">＋ ${t('fl_add_from_survey')}</a></p>` : ''}</section>
       <section class="card"><h2>${t('sv_sec_feedback')}</h2>${dl(['challenges', 'satisfaction', 'needs', 'notes'])}</section>
       <section class="card"><h2>${t('sv_history')}</h2>${tableHtml([
         { label: '#', key: 'version' }, { label: t('kind'), render: (r) => t(`rev_${r.action}`) },

@@ -181,7 +181,7 @@ try {
   };
   await check('surveyor lands on the survey form; sidebar shows the survey group', async () => {
     assert.match(await Q.page.textContent('h1'), /Qorannoo dhiyeessitoota/);
-    assert.equal(await Q.page.locator('.nav-group a').count(), 2);
+    assert.equal(await Q.page.locator('.nav-group a').count(), 4, 'survey, survey records, register vehicle, vehicle records');
   });
   await check('required fields are checked before sending', async () => {
     await Q.page.click('#sv-submit');
@@ -223,6 +223,61 @@ try {
     await A.page.waitForSelector('#ss-hourly svg');
     assert.match(await A.page.textContent('.kpi-hero'), /1/);
     await shot(A.page, 'survey-stats');
+  });
+
+  // ------------------------------------------------ city vehicle register
+  await check('surveyor registers a full vehicle profile (mobile)', async () => {
+    await Q.page.goto(`${base}/#fleet`);
+    await Q.page.waitForSelector('#fl-form');
+    await Q.page.click('#fl-submit');
+    await Q.page.waitForSelector('label.invalid [name=plate]');
+    await Q.page.fill('#fl-form [name=plate]', '3-77777 OR');
+    await Q.page.fill('#fl-form [name=chassis_no]', 'JTFSX23P0E2E');
+    await Q.page.selectOption('#fl-form [name=vehicle_type]', 'minibus_taxi');
+    await Q.page.fill('#fl-form [name=make]', 'Toyota');
+    await Q.page.fill('#fl-form [name=model]', 'Hiace');
+    await Q.page.fill('#fl-form [name=year]', '2014');
+    await Q.page.selectOption('#fl-form [name=fuel]', 'diesel');
+    await Q.page.fill('#fl-form [name=owner_name]', 'Abbaa Konkolaataa E2E');
+    await Q.page.fill('#fl-form [name=owner_area]', 'Boolee');
+    await Q.page.fill('#fl-form .driver-row [data-d=name]', 'Kona E2E');
+    await Q.page.fill('#fl-form .driver-row [data-d=license_expiry]', '2020-01-01');
+    await Q.page.click('#fl-add-driver');
+    assert.equal(await Q.page.locator('#fl-form .driver-row').count(), 2);
+    await Q.page.locator('#fl-form .driver-row').nth(1).locator('[data-rm-driver]').click();
+    await Q.page.fill('#fl-form [name=insurance_expiry]', '2020-06-30');
+    await Q.page.click('#fl-submit');
+    await Q.page.waitForSelector('#fl-result .alert-box.good');
+    assert.match(await Q.page.textContent('#fl-result'), /CV-\d{5}/);
+    await shot(Q.page, 'fleet-saved');
+  });
+  await check('the same car cannot be registered twice', async () => {
+    await Q.page.fill('#fl-form [name=plate]', '3 77777 or');
+    await Q.page.selectOption('#fl-form [name=vehicle_type]', 'bajaj');
+    await Q.page.fill('#fl-form [name=owner_name]', 'Nama Biraa');
+    await Q.page.fill('#fl-form [name=owner_area]', 'Lugo');
+    await Q.page.click('#fl-submit');
+    await Q.page.waitForSelector('.modal');
+    assert.match(await Q.page.textContent('.modal'), /CV-\d{5}/);
+    await Q.page.click('.modal [data-close]');
+  });
+  await check('admin sees the profile, its expired documents, and verifies it', async () => {
+    await A.page.goto(`${base}/#fleet-records`);
+    await A.page.waitForSelector('#fl-list tbody tr');
+    assert.match(await A.page.textContent('#fl-list'), /3-77777 OR/);
+    await A.page.click('#fl-list tbody tr:first-child td:nth-child(3)');
+    await A.page.waitForSelector('[data-st="verified"]');
+    assert.ok(await A.page.locator('#main .badge-bad').count() >= 2, 'insurance and driver licence shown as expired');
+    await A.page.click('[data-st="verified"]');
+    await A.page.waitForSelector('.page-head .badge-good');
+    await shot(A.page, 'fleet-detail');
+  });
+  await check('vehicle statistics render with document alerts', async () => {
+    await A.page.goto(`${base}/#fleet-stats`);
+    await A.page.waitForSelector('#fs-age svg');
+    await A.page.waitForSelector('#fs-type .hbar, #fs-type > *');
+    assert.match(await A.page.textContent('#fs-body'), /3-77777 OR/);
+    await shot(A.page, 'fleet-stats');
   });
 
   // ------------------------------------------------ system administrator

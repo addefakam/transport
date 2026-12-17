@@ -246,6 +246,78 @@ Object.assign(en, {
   set_survey_areas: 'Survey areas / sub-cities (comma separated)', set_survey_edit_hours: 'Surveyor may edit own record for (hours)'
 });
 
+// ---- City vehicle register (vehicle profiles)
+Object.assign(om, {
+  nav_fleet: 'Konkolaataa galmeessi', nav_fleet_records: 'Galmee konkolaattotaa', nav_fleet_stats: 'Xiinxala konkolaattotaa',
+  fl_title: 'Profaayilii konkolaataa', fl_edit_title: 'Profaayilii konkolaataa sirreessi',
+  fl_help: 'Konkolaataa geejjibaa magaalaa keessa jiru hunda — buufata kan fayyadamus kan hin fayyadamnes — profaayilii guutuu tokkoon galmeessi.',
+  fl_sec_identity: 'Eenyummaa konkolaataa', fl_sec_vehicle: 'Ibsa konkolaataa', fl_sec_owner: 'Abbaa konkolaataa', fl_sec_drivers: 'Konkolaachiftoota',
+  fl_sec_docs: 'Sanadoota', fl_sec_ops: 'Hojii', fl_sec_photos: 'Suuraalee',
+  fl_plate: 'Lakkoofsa gabatee', fl_plate_region: 'Koodii naannoo gabatee', fl_chassis_no: 'Lakkoofsa shaasii (VIN)', fl_engine_no: 'Lakkoofsa motoraa',
+  fl_vehicle_type: 'Gosa konkolaataa', fl_make: 'Oomishaa (fkn. Toyota)', fl_model: 'Moodeela (fkn. Hiace)', fl_year: 'Bara oomishaa',
+  fl_colour: 'Halluu', fl_seats: 'Teessoo', fl_load_kg: 'Dandeettii fe\'umsaa (kg)', fl_fuel: 'Boba\'aa', fl_condition: 'Haala konkolaataa',
+  fl_owner_name: 'Maqaa abbaa konkolaataa', fl_owner_phone: 'Bilbila abbaa', fl_owner_national_id: 'Lakkoofsa eenyummaa (ID)',
+  fl_owner_area: 'Kutaa magaalaa', fl_owner_kebele: 'Ganda', fl_survey_id: 'Galmee qorannoo dhiyeessaa',
+  fl_drivers: 'Konkolaachiftoota', fl_add_driver: 'Konkolaachisaa dabali', fl_remove_driver: 'Haqi', fl_driver_name: 'Maqaa konkolaachisaa',
+  fl_driver_phone: 'Bilbila', fl_license_no: 'Lakkoofsa hayyama konkolaachisaa', fl_license_grade: 'Sadarkaa hayyamaa', fl_license_expiry: 'Hayyamni yoom xumurama',
+  fl_no_drivers: 'Konkolaachisaan hin galmoofne.',
+  fl_insurance_company: 'Dhaabbata inshuraansii', fl_insurance_expiry: 'Inshuraansiin yoom xumurama', fl_inspection_expiry: 'Qorannoon waggaa (boloo) yoom xumurama',
+  fl_permit_no: 'Lakkoofsa hayyama geejjibaa', fl_permit_expiry: 'Hayyamni geejjibaa yoom xumurama',
+  fl_usual_area: 'Bakka yeroo baay\'ee itti hojjetu', fl_usual_route: 'Karaa / kallattii yeroo baay\'ee', fl_notes: 'Yaada',
+  fl_photo_front: 'Suuraa fuula duraa', fl_photo_side: 'Suuraa cinaa', fl_photo_remove: 'Suuraa haqi',
+  fl_save: 'Konkolaataa galmeessi', fl_saved: 'Konkolaataan galmaa\'eera', fl_linked_survey: 'Galmee qorannoo dhiyeessaa',
+  fl_dup_title: 'Konkolaataan kun duraan galmaa\'eera', fl_dup_help: 'Gabatee, lakkoofsa shaasii ykn motora walfakkaatu qabu profaayiliin jira. Isa jiru sirreessi:',
+  fl_at_station: 'Buufata irratti galmaa\'eera', fl_not_at_station: 'Buufata irratti hin galmoofne',
+  fl_vehicle: 'Konkolaataa', fl_docs: 'Sanadoota', fl_registered_by: 'Kan galmeesse', fl_vehicles_count: 'konkolaattota',
+  fl_search_ph: 'Gabatee, abbaa, oomishaa, shaasii…', fl_no_data: 'Ammaaf konkolaataan hin galmoofne.',
+  fl_doc_expired: 'Irra darbe', fl_doc_due: 'Dhiyaatti xumurama', fl_doc_ok: 'Sirrii', fl_doc_unknown: 'Hin beekamu',
+  fl_docname_insurance: 'Inshuraansii', fl_docname_inspection: 'Qorannoo waggaa (boloo)', fl_docname_permit: 'Hayyama geejjibaa', fl_docname_driver_license: 'Hayyama konkolaachisaa',
+  fl_kpi_vehicles: 'Konkolaattota galmaa\'an', fl_kpi_expired: 'Sanadni irra darbe', fl_kpi_due: 'Guyyaa 30 keessatti xumuramu', fl_within_days: 'guyyaa 30 keessatti',
+  fl_by_area: 'Kutaa magaalaatiin', fl_by_age: 'Umurii konkolaataatiin (waggaa)', fl_by_fuel: 'Boba\'aatiin', fl_by_condition: 'Haalaan',
+  fl_docs_status: 'Haala sanadootaa', fl_alerts: 'Sanadoota irra darban ykn dhiyaatti xumuraman', fl_expiry: 'Guyyaa xumuraa', fl_days_left: 'Guyyaa hafe',
+  fl_no_alerts: 'Sanadni irra darbe ykn dhiyaatti xumuramu hin jiru.', fl_progress: 'Adeemsa galmee (walitti qabaa)', fl_pick_plate: 'Galmee konkolaattotaa keessaa filadhu',
+  fl_add_from_survey: 'Konkolaataa dhiyeessaa kanaa galmeessi', fl_profiles: 'Profaayilii konkolaattotaa',
+  fuel_petrol: 'Beenzinii', fuel_diesel: 'Naafxaa', fuel_electric: 'Elektirikii', fuel_hybrid: 'Haayibriidii', fuel_other: 'Kan biroo',
+  cond_good: 'Gaarii', cond_fair: 'Giddu-galeessa', cond_poor: 'Gadhee',
+  lg_1: '1ffaa (motora)', lg_2: '2ffaa (konkolaataa xiqqaa)', lg_3: '3ffaa', lg_4: '4ffaa', lg_5: '5ffaa', lg_public_1: 'Uummataa 1', lg_public_2: 'Uummataa 2', lg_other: 'Kan biroo',
+  photo_front: 'Suuraa fuula duraa', photo_side: 'Suuraa cinaa'
+});
+Object.assign(en, {
+  nav_fleet: 'Register vehicle', nav_fleet_records: 'Vehicle records', nav_fleet_stats: 'Vehicle statistics',
+  fl_title: 'Vehicle profile', fl_edit_title: 'Edit vehicle profile',
+  fl_help: 'Register every transport vehicle in the city — whether or not it uses the station — with one full profile.',
+  fl_sec_identity: 'Vehicle identity', fl_sec_vehicle: 'Vehicle details', fl_sec_owner: 'Owner', fl_sec_drivers: 'Drivers',
+  fl_sec_docs: 'Documents', fl_sec_ops: 'Operation', fl_sec_photos: 'Photos',
+  fl_plate: 'Plate number', fl_plate_region: 'Plate region code', fl_chassis_no: 'Chassis number (VIN)', fl_engine_no: 'Engine number',
+  fl_vehicle_type: 'Vehicle type', fl_make: 'Make (e.g. Toyota)', fl_model: 'Model (e.g. Hiace)', fl_year: 'Year of manufacture',
+  fl_colour: 'Colour', fl_seats: 'Seats', fl_load_kg: 'Load capacity (kg)', fl_fuel: 'Fuel', fl_condition: 'Condition',
+  fl_owner_name: 'Owner name', fl_owner_phone: 'Owner phone', fl_owner_national_id: 'National ID number',
+  fl_owner_area: 'Sub-city', fl_owner_kebele: 'Kebele', fl_survey_id: 'Provider survey record',
+  fl_drivers: 'Drivers', fl_add_driver: 'Add driver', fl_remove_driver: 'Remove', fl_driver_name: 'Driver name',
+  fl_driver_phone: 'Phone', fl_license_no: 'Driving licence number', fl_license_grade: 'Licence grade', fl_license_expiry: 'Licence expiry',
+  fl_no_drivers: 'No driver registered.',
+  fl_insurance_company: 'Insurance company', fl_insurance_expiry: 'Insurance expiry', fl_inspection_expiry: 'Annual inspection (bolo) expiry',
+  fl_permit_no: 'Transport permit number', fl_permit_expiry: 'Transport permit expiry',
+  fl_usual_area: 'Usual operating area', fl_usual_route: 'Usual route', fl_notes: 'Notes',
+  fl_photo_front: 'Front photo', fl_photo_side: 'Side photo', fl_photo_remove: 'Remove photo',
+  fl_save: 'Register vehicle', fl_saved: 'Vehicle registered', fl_linked_survey: 'Provider survey record',
+  fl_dup_title: 'This vehicle is already registered', fl_dup_help: 'A profile with the same plate, chassis or engine number exists. Edit that one instead:',
+  fl_at_station: 'Registered at station', fl_not_at_station: 'Not registered at the station',
+  fl_vehicle: 'Vehicle', fl_docs: 'Documents', fl_registered_by: 'Registered by', fl_vehicles_count: 'vehicles',
+  fl_search_ph: 'Plate, owner, make, chassis…', fl_no_data: 'No vehicles registered yet.',
+  fl_doc_expired: 'Expired', fl_doc_due: 'Expiring soon', fl_doc_ok: 'Valid', fl_doc_unknown: 'Unknown',
+  fl_docname_insurance: 'Insurance', fl_docname_inspection: 'Annual inspection (bolo)', fl_docname_permit: 'Transport permit', fl_docname_driver_license: 'Driving licence',
+  fl_kpi_vehicles: 'Vehicles registered', fl_kpi_expired: 'With expired documents', fl_kpi_due: 'Expiring within 30 days', fl_within_days: 'within 30 days',
+  fl_by_area: 'By sub-city', fl_by_age: 'By vehicle age (years)', fl_by_fuel: 'By fuel', fl_by_condition: 'By condition',
+  fl_docs_status: 'Document status', fl_alerts: 'Expired or expiring documents', fl_expiry: 'Expiry', fl_days_left: 'Days left',
+  fl_no_alerts: 'No expired or expiring documents.', fl_progress: 'Registration progress (cumulative)', fl_pick_plate: 'Pick from vehicle records',
+  fl_add_from_survey: 'Register a vehicle of this provider', fl_profiles: 'Vehicle profiles',
+  fuel_petrol: 'Petrol', fuel_diesel: 'Diesel', fuel_electric: 'Electric', fuel_hybrid: 'Hybrid', fuel_other: 'Other',
+  cond_good: 'Good', cond_fair: 'Fair', cond_poor: 'Poor',
+  lg_1: 'Grade 1 (motorcycle)', lg_2: 'Grade 2 (light vehicle)', lg_3: 'Grade 3', lg_4: 'Grade 4', lg_5: 'Grade 5', lg_public_1: 'Public 1', lg_public_2: 'Public 2', lg_other: 'Other',
+  photo_front: 'Front photo', photo_side: 'Side photo'
+});
+
 const dicts = { om, en };
 let lang = localStorage.getItem('lang') || 'om';
 export const getLang = () => lang;

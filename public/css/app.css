@@ -374,3 +374,10 @@ ul.changes s { color: var(--text-2); }
 .initial-login dl { display: grid; grid-template-columns: auto 1fr; gap: .2rem .8rem; margin: 0; }
 .initial-login dt { font-weight: 600; } .initial-login dd { margin: 0; }
 .initial-login code { font-size: 1rem; user-select: all; word-break: break-all; }
+
+/* ---- city vehicle register */
+.driver-row { border: 1px solid var(--border); border-radius: 10px; padding: .75rem; margin-bottom: .75rem; }
+.driver-actions { display: flex; align-items: flex-end; }
+.photo-slot { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
+.photo-fig { margin: 0; }
+.photo-fig .photo-full { margin-top: 0; max-height: 320px; object-fit: cover; }
