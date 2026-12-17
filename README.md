@@ -175,6 +175,18 @@ Garee **Qorannoo Geejjibaa** jalatti fuulota sadii dabalataa — konkolaataa gee
 
 API: `/api/city-vehicles` (`POST`, `GET`, `/:id`, `PUT /:id`, `/:id/status`, `/:id/photo/front|side`, `/lookup`, `/alerts`, `/stats`, `/export.csv`, `/meta`).
 
+### Appii dirree: Qorannoo Geejjibaa (`/qorannoo/`) — bilbila irratti buufamuu danda'a
+Qorannoo dhiyeessitootaa fi galmee konkolaattotaa qofa kan qabu appii addaa: **`https://<site>/qorannoo/`**.
+Herrega, API fi daataan sirna guutuu wajjin tokko.
+
+- Bilbila irratti menu gadii (tab bar); fuulonni buufataa (daashboordii, kaffaltii…) hin mul'atan.
+- **Buusuu (install):** Android/Chrome irratti "Appii buusi" cuqaasi; iPhone irratti Safari → Share → *Add to Home Screen*.
+  Sirni guutuun (`/`) illee akkasuma buufamuu danda'a (mallattoo adda addaa qabu).
+- Interneetii malee appiin ni banama (fuulota/skiriptiin kan dhumaa ni eegama); unkaaleen bilbila irratti ni hafu,
+  garuu erguun interneetii barbaada. Interneetiin yoo jiraate fooyya'iinsi haaraan battalumatti mul'ata.
+- Gaheen hojii kana hin qabne (Hojjetaa Kaffaltii, System Admin) ergaa "appiin kun gahee keetiif miti" fi linkii sirna guutuu argata.
+- Domain mataa ofii (fkn. `qorannoo.magaalaa.gov.et`) Vercel → Domains irratti qofa qindaa'a; koodiin hin jijjiiramu.
+
 ### Beeksisa ofumaan (alerts)
 Galii gadi bu'u (sa'aatii walfakkaataa guyyoota 7 wajjin), hojjetaa transaction xiqqaa galmeessu (hiriyoota fi seenaa isaa wajjin),
 konkolaataa guyyoota N tajaajila hin kennine, transaction irra deddeebi'amu, gaaffii/mirkaneessa sirreeffamaa,

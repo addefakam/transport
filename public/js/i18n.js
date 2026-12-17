@@ -318,6 +318,24 @@ Object.assign(en, {
   photo_front: 'Front photo', photo_side: 'Side photo'
 });
 
+// ---- Installable field app (/qorannoo/) and offline
+Object.assign(om, {
+  field_title: 'Qorannoo Geejjibaa', field_sub: 'Qorannoo dhiyeessitootaa fi galmee konkolaattota magaalaa',
+  field_not_for_role: 'Appiin kun qorannoo geejjibaa fi galmee konkolaattotaaf qofa. Gaheen kee hojii kana hin qabu — sirna guutuu fayyadami.',
+  field_open_main: 'Sirna guutuu bani', install_app: 'Appii buusi',
+  install_ios_1: 'Safari keessatti mallattoo "Share" cuqaasi', install_ios_2: '"Add to Home Screen" filadhu', install_ios_3: '"Add" cuqaasi — appiin fuula jalqabaa irratti ni argama.',
+  offline_title: 'Interneetiin hin jiru', offline_help: 'Appiin banameera, garuu sarvarii qaqqabuun hin danda\'amne. Unkaaleen ati guuttu bilbila kee irratti ni eegamu; yeroo interneetiin deebi\'u ergi.',
+  retry: 'Irra deebi\'ii yaali'
+});
+Object.assign(en, {
+  field_title: 'Transport Survey', field_sub: 'Provider survey and city vehicle register',
+  field_not_for_role: 'This app is only for the transport survey and vehicle register. Your role does not include this work — use the full system.',
+  field_open_main: 'Open the full system', install_app: 'Install app',
+  install_ios_1: 'In Safari, tap the "Share" button', install_ios_2: 'Choose "Add to Home Screen"', install_ios_3: 'Tap "Add" — the app appears on your home screen.',
+  offline_title: 'No internet connection', offline_help: 'The app is open, but the server cannot be reached. Forms you fill in are kept on your phone; send them when you are back online.',
+  retry: 'Try again'
+});
+
 const dicts = { om, en };
 let lang = localStorage.getItem('lang') || 'om';
 export const getLang = () => lang;

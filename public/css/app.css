@@ -381,3 +381,20 @@ ul.changes s { color: var(--text-2); }
 .photo-slot { display: flex; flex-direction: column; gap: .5rem; align-items: flex-start; }
 .photo-fig { margin: 0; }
 .photo-fig .photo-full { margin-top: 0; max-height: 320px; object-fit: cover; }
+
+/* ---- installable apps */
+.install-btn { background: #f2b632; color: #0f3d3e; border: 0; font-weight: 700; }
+.install-steps { padding-left: 1.25rem; line-height: 1.8; }
+/* field app: menu is a bottom tab bar on phones */
+@media (max-width: 860px) {
+  body.field-mode .menu-btn { display: none; }
+  body.field-mode .sidebar { transform: none; visibility: visible; top: auto; bottom: 0; right: 0; width: auto; height: auto;
+    display: flex; flex-direction: row; gap: 0; padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); overflow-x: auto;
+    border-right: 0; border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(0,0,0,.06); z-index: 20; }
+  body.field-mode .sidebar a { flex: 1 0 4.5rem; flex-direction: column; gap: .15rem; padding: .4rem .25rem; font-size: .7rem; text-align: center; line-height: 1.15; }
+  body.field-mode .sidebar a .nav-ic { font-size: 1.15rem; margin: 0; }
+  body.field-mode .sidebar .sidebar-lang, body.field-mode .sidebar a[data-nav=account] { display: none !important; }
+  body.field-mode .main { padding-bottom: 5.5rem; }
+  body.field-mode .sticky-actions { bottom: 4.6rem; }
+  body.field-mode .user-chip span:not(.avatar) { display: none; }
+}

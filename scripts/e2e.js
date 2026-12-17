@@ -33,13 +33,13 @@ const errors = [];
 let step = 0;
 const results = [];
 
-async function login(user, viewport = { width: 1366, height: 860 }) {
+async function login(user, viewport = { width: 1366, height: 860 }, start = '/') {
   const context = await browser.newContext({ viewport, geolocation: { latitude: 8.54, longitude: 39.27 }, permissions: ['geolocation'] });
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`${user}: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error' && !/401/.test(m.text()) && !/status of 40[49]/.test(m.text())) errors.push(`${user}: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !/401/.test(m.text()) && !/status of 40[49]/.test(m.text()) && !/ERR_INTERNET_DISCONNECTED/.test(m.text())) errors.push(`${user}: ${m.text()}`); });
   page.on('dialog', (d) => d.accept(''));
-  await page.goto(base);
+  await page.goto(base + start);
   await page.fill('input[name=username]', user);
   await page.fill('input[name=password]', PW);
   await page.click('button[type=submit]');
@@ -278,6 +278,47 @@ try {
     await A.page.waitForSelector('#fs-type .hbar, #fs-type > *');
     assert.match(await A.page.textContent('#fs-body'), /3-77777 OR/);
     await shot(A.page, 'fleet-stats');
+  });
+
+  // ------------------------------------------------ field app (/qorannoo/), installable
+  const F = await login('surveyor', { width: 390, height: 844 }, '/qorannoo/');
+  await check('field app shows only survey and vehicle pages, as a bottom bar on phones', async () => {
+    assert.match(await F.page.textContent('.topbar .brand'), /Qorannoo Geejjibaa/);
+    const navs = await F.page.$$eval('#sidebar a[data-nav]', (as) => as.map((a) => a.dataset.nav));
+    assert.deepEqual(navs.filter((n) => n !== 'account').sort(), ['fleet', 'fleet-records', 'survey', 'survey-records']);
+    const box = await F.page.locator('#sidebar').boundingBox();
+    assert.ok(box && box.y > 600 && box.height < 120, `bottom bar, got ${JSON.stringify(box)}`);
+    assert.equal(await F.page.locator('#menu-btn').isVisible(), false);
+  });
+  await check('station pages are not reachable from the field app', async () => {
+    await F.page.goto(`${base}/qorannoo/#dashboard`);
+    await F.page.waitForFunction(() => location.hash === '#survey');
+    await F.page.waitForSelector('#sv-form');
+  });
+  await check('field app is installable: manifest + service worker control the page', async () => {
+    assert.equal(await F.page.getAttribute('link[rel=manifest]', 'href'), '/qorannoo/manifest.webmanifest');
+    await F.page.waitForFunction(() => navigator.serviceWorker && navigator.serviceWorker.controller, null, { timeout: 15000 });
+    const scope = await F.page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).scope);
+    assert.match(scope, /\/qorannoo\/$/);
+  });
+  await check('field app opens without a connection', async () => {
+    await F.context.setOffline(true);
+    await F.page.reload();
+    await F.page.waitForSelector('#offline-box');
+    await shot(F.page, 'field-offline');
+    await F.context.setOffline(false);
+    await F.page.click('#offline-retry');
+    await F.page.waitForSelector('#sv-form');
+    await shot(F.page, 'field-app');
+  });
+  await check('field app tells a system administrator it is not for that role', async () => {
+    const R = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await R.newPage();
+    await p.goto(`${base}/qorannoo/`);
+    await p.fill('input[name=username]', 'root'); await p.fill('input[name=password]', PW); await p.click('button[type=submit]');
+    await p.waitForSelector('#field-role-msg');
+    assert.equal(await p.getAttribute('#field-role-msg a[href="/"]', 'href'), '/');
+    await R.close();
   });
 
   // ------------------------------------------------ system administrator

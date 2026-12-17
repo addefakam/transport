@@ -6,6 +6,7 @@ import * as ins from './pages-insight.js';
 import * as adm from './pages-admin.js';
 import * as sv from './pages-survey.js';
 import * as fl from './pages-fleet.js';
+import { FIELD, registerServiceWorker, installButton, bindInstall, offlineView } from './pwa.js';
 
 const state = { user: null, station: '', stream: null, listeners: new Set() };
 export const session = state;
@@ -40,6 +41,11 @@ const PAGES = {
 };
 const HOME = { station_admin: 'dashboard', payment_officer: 'exit', field_inspector: 'inspect', system_admin: 'users', surveyor: 'survey' };
 const GROUPS = { survey: { icon: '▦', label: 'nav_survey_group' } };
+
+// Field app (/qorannoo/): only the survey and vehicle register pages.
+const FIELD_PAGES = ['survey', 'fleet', 'survey-records', 'fleet-records', 'survey-stats', 'fleet-stats', 'account'];
+const inApp = (k) => !FIELD || FIELD_PAGES.includes(k);
+const home = () => (FIELD ? FIELD_PAGES.find((k) => k !== 'account' && allowed(PAGES[k])) : HOME[state.user.role]);
 
 export const can = (perm) => !!state.user?.permissions.includes(perm);
 const allowed = (p) => !p.perms.length || p.perms.some(can);
@@ -98,7 +104,7 @@ function loginView(msg) {
   $('#app').innerHTML = html`
     <main class="login-wrap">
       <form class="login-card" id="login-form" autocomplete="on">
-        <div class="brand-lg"><span class="logo" aria-hidden="true">⛟</span><div><strong>${t('app_title')}</strong><small>${t('app_sub')}</small></div></div>
+        <div class="brand-lg"><span class="logo" aria-hidden="true">⛟</span><div><strong>${FIELD ? t('field_title') : t('app_title')}</strong><small>${FIELD ? t('field_sub') : t('app_sub')}</small></div></div>
         <h1>${t('login_title')}</h1>
         <p class="muted">${t('login_help')}</p>
         ${msg ? html`<div class="alert-box bad">${msg}</div>` : ''}
@@ -193,7 +199,7 @@ const navLink = ([k, p], cls = '') => html`<a href="#${k}" data-nav="${k}" class
 function navHtml(nav) {
   const done = new Set();
   return nav.map(([k, p]) => {
-    if (!p.group) return navLink([k, p]);
+    if (!p.group || FIELD) return navLink([k, p]);
     if (done.has(p.group)) return '';
     done.add(p.group);
     const g = GROUPS[p.group];
@@ -204,17 +210,19 @@ function navHtml(nav) {
 }
 
 function renderShell() {
-  document.body.className = '';
+  document.body.className = FIELD ? 'field-mode' : '';
   const u = state.user;
-  const nav = Object.entries(PAGES).filter(([k, p]) => k !== 'account' && allowed(p) && !(p.hideFor || []).includes(u.role));
+  const nav = Object.entries(PAGES).filter(([k, p]) => k !== 'account' && inApp(k) && allowed(p) && !(p.hideFor || []).includes(u.role));
+  if (FIELD && !nav.length) return fieldRoleView();
   $('#app').innerHTML = html`
     <a class="skip" href="#main">Skip</a>
     <header class="topbar">
       <button class="icon-btn menu-btn" id="menu-btn" aria-label="Menu" aria-expanded="false">☰</button>
-      <div class="brand"><span class="logo" aria-hidden="true">⛟</span><div><strong>${state.station || t('app_title')}</strong><small>${t('app_title')}</small></div></div>
+      <div class="brand"><span class="logo" aria-hidden="true">⛟</span><div><strong>${FIELD ? t('field_title') : state.station || t('app_title')}</strong><small>${FIELD ? state.station || t('app_title') : t('app_title')}</small></div></div>
       <div class="top-right">
         <span class="live" title="${t('live')}"><i id="live-dot"></i>${t('live')}</span>
-        ${can('alerts.view') ? html`<a class="icon-btn bell" href="#alerts" aria-label="${t('nav_alerts')}">🔔<b id="alert-count" hidden>0</b></a>` : ''}
+        ${installButton()}
+        ${can('alerts.view') && !FIELD ? html`<a class="icon-btn bell" href="#alerts" aria-label="${t('nav_alerts')}">🔔<b id="alert-count" hidden>0</b></a>` : ''}
         ${langSwitch()}
         <a class="user-chip" href="#account"><span class="avatar">${u.full_name.slice(0, 1)}</span><span><b>${u.full_name}</b><small>${t(`role_${u.role}`)}</small></span></a>
         <button class="btn btn-ghost btn-sm" id="logout-btn">${t('logout')}</button>
@@ -228,6 +236,7 @@ function renderShell() {
     <div class="scrim" id="scrim"></div>
     <main id="main" class="main" tabindex="-1"></main>`.html;
   bindLang();
+  bindInstall($('#app'));
   $('#logout-btn').addEventListener('click', logout);
   const toggle = (open) => { document.body.classList.toggle('nav-open', open); $('#menu-btn').setAttribute('aria-expanded', String(open)); };
   $('#menu-btn').addEventListener('click', () => toggle(!document.body.classList.contains('nav-open')));
@@ -240,7 +249,8 @@ function renderShell() {
 let cleanup = [];
 async function route() {
   if (!state.user) return;
-  const [name, ...rest] = (location.hash.slice(1) || HOME[state.user.role]).split('/');
+  const [name, ...rest] = (location.hash.slice(1) || home()).split('/');
+  if (!inApp(name)) { location.replace(`#${home()}`); return; }
   const page = PAGES[name];
   cleanup.forEach((f) => f()); cleanup = [];
   document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
@@ -252,7 +262,7 @@ async function route() {
   if (!page) { main.innerHTML = html`<div class="page"><div class="empty">${t('not_found')}</div></div>`.html; return; }
   if (!allowed(page)) { main.innerHTML = html`<div class="page"><div class="alert-box bad">${t('forbidden_page')}</div></div>`.html; return; }
   main.innerHTML = html`<div class="page"><div class="loading">${t('loading')}</div></div>`.html;
-  document.title = `${t(page.label)} — ${t('app_title')}`;
+  document.title = `${t(page.label)} — ${FIELD ? t('field_title') : t('app_title')}`;
   try {
     const c = await page.render(main, { params: rest, user: state.user, onCleanup: (f) => cleanup.push(f) });
     if (typeof c === 'function') cleanup.push(c);
@@ -272,8 +282,21 @@ async function boot() {
     startStream();
   } catch (err) {
     if (err.code === 'PASSWORD_CHANGE_REQUIRED') return passwordChangeView();
+    if (!err.status && !navigator.onLine) return offlineView(boot); // no connection: keep the app open
+    if (!err.status && err.name === 'TypeError') return offlineView(boot);
     loginView();
   }
+}
+
+/** Field app opened by a role that has no survey / vehicle pages. */
+function fieldRoleView() {
+  document.body.className = 'is-login';
+  $('#app').innerHTML = html`<main class="login-wrap"><div class="login-card" id="field-role-msg">
+      <div class="brand-lg"><span class="logo" aria-hidden="true">⛟</span><div><strong>${t('field_title')}</strong><small>${state.user.full_name} · ${t(`role_${state.user.role}`)}</small></div></div>
+      <p>${t('field_not_for_role')}</p>
+      <a class="btn btn-primary btn-block" href="/">${t('field_open_main')}</a>
+      <button class="btn btn-ghost btn-block" id="logout-btn">${t('logout')}</button></div></main>`.html;
+  $('#logout-btn').addEventListener('click', logout);
 }
 
 window.addEventListener('hashchange', route);
@@ -282,6 +305,7 @@ window.addEventListener('pwchange', () => passwordChangeView());
 window.addEventListener('resize', (() => { let id; return () => { clearTimeout(id); id = setTimeout(() => state.user && window.dispatchEvent(new Event('chart-resize')), 200); }; })());
 
 setLang(getLang());
+registerServiceWorker();
 boot();
 
 export { raw, esc };
