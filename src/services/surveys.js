@@ -321,7 +321,7 @@ export async function surveyStats(ctx, f = {}) {
 }
 
 // ------------------------------------------------------------------ CSV
-const esc = (v) => {
+export const csvEscape = (v) => {
   if (v == null) return '';
   const s = Array.isArray(v) ? v.join(' | ') : String(v);
   const safe = /^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s) ? `'${s}` : s;
@@ -334,7 +334,7 @@ export async function surveysCsv(ctx, f = {}) {
                                  ORDER BY s.id LIMIT 50000`, ...args);
   const cols = ['ref', ...FIELDS, 'status', 'surveyor_name', 'surveyed_at', 'version'];
   const out = [cols.join(',')];
-  for (const r of rows) out.push(cols.map((c) => esc(c === 'ref' ? ref(r.id) : r[c])).join(','));
+  for (const r of rows) out.push(cols.map((c) => csvEscape(c === 'ref' ? ref(r.id) : r[c])).join(','));
   return '﻿' + out.join('\r\n');
 }
 

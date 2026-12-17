@@ -1,6 +1,7 @@
 // City-wide vehicle register API: one full profile per vehicle in the city.
 import { Router } from 'express';
-import { requirePerm } from '../security.js';
+import { audit } from '../audit.js';
+import { can, requirePerm } from '../security.js';
 import { bad } from '../util.js';
 import * as V from '../services/city-vehicles.js';
 
@@ -16,6 +17,20 @@ export function cityVehicleRoutes(ctx) {
 
   r.post('/city-vehicles', requirePerm('fleet.create'), async (req, res) =>
     res.status(201).json(await V.createVehicle(ctx, req.user, req.body || {}, req.ip)));
+
+  // field staff see only the profiles they registered
+  const scoped = (req) => (can(req.user.role, 'fleet.view.all') ? { ...req.query } : { ...req.query, registered_by: req.user.id });
+  r.get('/city-vehicles', requirePerm(...VIEW), async (req, res) => res.json(await V.listVehicles(ctx, scoped(req))));
+  r.get('/city-vehicles/meta', requirePerm('fleet.create', ...VIEW), async (req, res) => res.json(await V.vehicleMeta(ctx)));
+  r.get('/city-vehicles/alerts', requirePerm(...VIEW), async (req, res) => res.json(await V.documentAlerts(ctx, scoped(req))));
+  r.get('/city-vehicles/stats', requirePerm('fleet.stats'), async (req, res) => res.json(await V.vehicleStats(ctx, req.query)));
+  r.get('/city-vehicles/export.csv', requirePerm('fleet.view.all'), async (req, res) => {
+    const csv = await V.vehiclesCsv(ctx, req.query);
+    await audit(ctx, req.user, 'city_vehicle.export', 'city_vehicle', null, { filters: req.query }, req.ip);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="konkolaattota-magaalaa.csv"');
+    res.send(csv);
+  });
 
   r.get('/city-vehicles/:id', requirePerm(...VIEW), async (req, res) => res.json(await V.getVehicle(ctx, id(req), req.user)));
   r.put('/city-vehicles/:id', requirePerm('fleet.create', 'fleet.manage'), async (req, res) =>

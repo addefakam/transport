@@ -148,3 +148,119 @@ describe('city vehicle profiles — register', () => {
     assert.equal((await t.off1.post('/api/city-vehicles', profile({ plate: '3-91111 OR' }))).status, 403);
   });
 });
+
+describe('city vehicle profiles — records, alerts, stats, export', () => {
+  let t; let sv; let sv2;
+  const P = (plate, o = {}) => profile({ plate, chassis_no: null, engine_no: null, ...o });
+  before(async () => {
+    t = await fixture({ start: '2026-12-01T07:00:00Z' });
+    t.ids.sv = await t.mkUser('sv1', 'surveyor', 'Qorataa Tokko');
+    t.ids.sv2 = await t.mkUser('sv2', 'surveyor', 'Qorataa Lama');
+    sv = await t.as('sv1'); sv2 = await t.as('sv2');
+    const mk = async (c, plate, o) => { const r = await c.post('/api/city-vehicles', P(plate, o)); assert.equal(r.status, 201, JSON.stringify(r.body)); return r.body; };
+    // today = 2026-12-01
+    await mk(sv, '3-10001 OR', { insurance_expiry: '2026-11-20', inspection_expiry: '2027-06-01', permit_expiry: null, year: 2010, fuel: 'diesel', drivers: [] });
+    await mk(sv, '3-10002 OR', { insurance_expiry: '2026-12-20', inspection_expiry: null, permit_expiry: null, year: 2022, fuel: 'petrol', vehicle_type: 'bajaj', make: 'Bajaj', model: 'RE', drivers: [] });
+    await mk(sv, '3-10003 OR', { insurance_expiry: '2027-06-01', inspection_expiry: '2027-06-01', permit_expiry: '2027-06-01', year: null, fuel: null, owner_area: 'Lugo', drivers: [{ name: 'Kona Alaa', license_expiry: '2026-11-30' }] });
+    await mk(sv2, '3-12345 OR', { insurance_expiry: null, inspection_expiry: null, permit_expiry: null, year: 2018, drivers: [] });
+    const arch = await mk(sv2, '3-10009 OR', { insurance_expiry: '2020-01-01' });
+    await t.admin.post(`/api/city-vehicles/${arch.id}/status`, { status: 'archived', note: 'Dogoggora' });
+  });
+  after(async () => t.close());
+
+  test('list with search and type filter', async () => {
+    let r = await t.admin.get('/api/city-vehicles');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.total, 4, 'archived excluded');
+    assert.match(r.body.rows[0].ref, /^CV-\d{5}$/);
+    r = await t.admin.get('/api/city-vehicles?q=10002');
+    assert.deepEqual(r.body.rows.map((x) => x.plate), ['3-10002 OR']);
+    r = await t.admin.get('/api/city-vehicles?type=bajaj');
+    assert.equal(r.body.total, 1);
+    r = await t.admin.get('/api/city-vehicles?q=bajaj');
+    assert.equal(r.body.total, 1, 'search by make');
+    r = await t.admin.get('/api/city-vehicles?status=archived');
+    assert.equal(r.body.total, 1);
+    r = await t.admin.get('/api/city-vehicles?doc=expired');
+    assert.deepEqual(r.body.rows.map((x) => x.plate).sort(), ['3-10001 OR', '3-10003 OR']);
+  });
+
+  test('surveyor list shows only own profiles', async () => {
+    const r = await sv2.get('/api/city-vehicles');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.rows.map((x) => x.plate), ['3-12345 OR']);
+  });
+
+  test('document alerts: expired, due within 30 days, unknown skipped', async () => {
+    const r = await t.admin.get('/api/city-vehicles/alerts');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const key = (x) => `${x.plate}:${x.doc}`;
+    const rows = Object.fromEntries(r.body.rows.map((x) => [key(x), x]));
+    assert.equal(rows['3-10001 OR:insurance'].days_left, -11);
+    assert.equal(rows['3-10002 OR:insurance'].days_left, 19);
+    assert.equal(rows['3-10003 OR:driver_license'].days_left, -1);
+    assert.equal(rows['3-10003 OR:insurance'], undefined, 'far expiry is not an alert');
+    assert.ok(!r.body.rows.some((x) => x.plate === '3-12345 OR'), 'missing dates are not alerts');
+    assert.ok(!r.body.rows.some((x) => x.plate === '3-10009 OR'), 'archived excluded');
+    assert.equal(r.body.expired, 2);
+    assert.equal(r.body.due, 1);
+    assert.equal(r.body.rows[0].days_left, -11, 'most overdue first');
+  });
+
+  test('stats', async () => {
+    const r = await t.admin.get('/api/city-vehicles/stats');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.totals.vehicles, 4);
+    assert.equal(r.body.totals.at_station, 1);
+    assert.equal(r.body.totals.with_expired_docs, 2);
+    assert.equal(r.body.totals.expired_rate, 0.5);
+    const age = Object.fromEntries(r.body.by_age.map((x) => [x.band, x.n]));
+    assert.equal(age['16-20'], 1); // 2010
+    assert.equal(age['0-5'], 1); // 2022
+    assert.equal(age['6-10'], 1); // 2018
+    assert.equal(age.unknown, 1);
+    assert.deepEqual(r.body.docs.insurance, { ok: 1, due: 1, expired: 1, unknown: 1 });
+    assert.deepEqual(r.body.docs.permit, { ok: 1, due: 0, expired: 0, unknown: 3 });
+    assert.equal(r.body.by_type.find((x) => x.k === 'bajaj').n, 1);
+    assert.equal(r.body.by_area.find((x) => x.k === 'Lugo').n, 1);
+    assert.equal(r.body.by_fuel.find((x) => x.k === null)?.n, 1);
+    assert.equal(r.body.progress.at(-1).cumulative, 4);
+    assert.equal((await sv.get('/api/city-vehicles/stats')).status, 403);
+  });
+
+  test('CSV export', async () => {
+    const res = await t.admin.get('/api/city-vehicles/export.csv', { raw: true });
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.match(text, /^\uFEFF?ref,plate,/);
+    assert.equal(text.trim().split('\r\n').length, 5);
+    assert.match(text, /Kona Alaa/);
+    assert.equal((await sv.get('/api/city-vehicles/export.csv', { raw: true })).status, 403);
+    const a = (await t.admin.get('/api/admin/audit?action=city_vehicle.export')).body.rows;
+    assert.equal(a.length, 1);
+  });
+
+  test('meta lists choices', async () => {
+    const r = await sv.get('/api/city-vehicles/meta');
+    assert.equal(r.status, 200);
+    assert.ok(r.body.VEHICLE_TYPES.includes('bajaj'));
+    assert.deepEqual(r.body.FUELS, ['petrol', 'diesel', 'electric', 'hybrid', 'other']);
+    assert.ok(Array.isArray(r.body.areas));
+  });
+
+  test('restore is refused while another live profile holds the plate', async () => {
+    const r = (await t.admin.get('/api/city-vehicles?status=archived')).body.rows[0];
+    await sv.post('/api/city-vehicles', P('3-10009 OR'));
+    const x = await t.admin.post(`/api/city-vehicles/${r.id}/status`, { status: 'submitted' });
+    assert.equal(x.status, 409);
+    assert.equal(x.body.error.code, 'DUPLICATE_VEHICLE');
+  });
+
+  test('full backup includes vehicle profiles and surveys', async () => {
+    const res = await t.sys.post('/api/admin/backups/export', {}, { raw: true });
+    const zlib = await import('node:zlib');
+    const data = JSON.parse(zlib.gunzipSync(Buffer.from(await res.arrayBuffer())).toString());
+    for (const k of ['transport_surveys', 'survey_revisions', 'city_vehicles', 'city_vehicle_revisions', 'city_vehicle_photos']) assert.ok(Array.isArray(data.tables[k]), k);
+    assert.equal(data.tables.city_vehicles.length, 6);
+  });
+});

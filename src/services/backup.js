@@ -7,7 +7,9 @@ import { audit } from '../audit.js';
 // Tables exported, in dependency order. Sessions and the live feed are transient.
 export const EXPORT_TABLES = ['meta', 'settings', 'users', 'routes', 'route_fee_history', 'vehicles', 'vehicle_change_requests',
   'vehicle_events', 'daily_counters', 'transactions', 'tx_adjustments', 'exit_attempts', 'entries', 'inspections',
-  'inspection_photos', 'alerts', 'audit_log', 'backups'];
+  'inspection_photos', 'alerts', 'transport_surveys', 'survey_revisions', 'city_vehicles', 'city_vehicle_revisions', 'city_vehicle_photos',
+  'audit_log', 'backups'];
+const BINARY = new Set(['inspection_photos', 'city_vehicle_photos']);
 
 /** Build a gzip'd JSON export inside one REPEATABLE READ snapshot. */
 export async function exportDatabase(ctx, user = null, ip = null) {
@@ -20,7 +22,7 @@ export async function exportDatabase(ctx, user = null, ip = null) {
       // never export the bootstrap admin's starting password (kept in meta until first change)
       const rows = await t.all(name === 'meta' ? "SELECT * FROM meta WHERE key != 'initial_admin_password' ORDER BY 1" : `SELECT * FROM ${name} ORDER BY 1`);
       // Password hashes are kept (salted scrypt) so a restore is complete; photos are base64.
-      tables[name] = name === 'inspection_photos' ? rows.map((r) => ({ ...r, data: Buffer.from(r.data).toString('base64') })) : rows;
+      tables[name] = BINARY.has(name) ? rows.map((r) => ({ ...r, data: Buffer.from(r.data).toString('base64') })) : rows;
     }
   });
   const body = JSON.stringify({ format: 'station-export', version: 1, created_at: ctx.clock().toISOString(), tables });

@@ -4,9 +4,9 @@
 // deleted — an administrator archives them.
 import { audit } from '../audit.js';
 import { publish } from '../live.js';
-import { bad, conflict, forbidden, isYmd, loadSettings, localParts, notFound, num, parsePhoto, plateKey, str, validatePlate, vinKey } from '../util.js';
+import { addDays, bad, conflict, forbidden, isYmd, loadSettings, localParts, notFound, num, parsePhoto, plateKey, str, validatePlate, vinKey } from '../util.js';
 import { can } from '../security.js';
-import { PROVIDER_TYPES } from './surveys.js';
+import { PROVIDER_TYPES, csvEscape, surveyAreas } from './surveys.js';
 
 export const VEHICLE_TYPES = PROVIDER_TYPES;
 export const FUELS = ['petrol', 'diesel', 'electric', 'hybrid', 'other'];
@@ -246,4 +246,142 @@ export async function getVehiclePhoto(ctx, id, slot, user = null) {
   const p = await ctx.db.one('SELECT mime, data FROM city_vehicle_photos WHERE vehicle_id = ? AND slot = ?', id, slot);
   if (!p) throw notFound('PHOTO_NOT_FOUND', 'Suuraan hin jiru');
   return p;
+}
+
+// ------------------------------------------------------------ documents
+export const ALERT_DAYS = 30;
+export const DOCS = ['insurance', 'inspection', 'permit', 'driver_license'];
+/** Every known expiry date of a profile (alias a), one row per document. */
+const DOC_ROWS = (a) => `(SELECT d.doc, d.expiry, NULL::text who FROM (VALUES ('insurance', ${a}.insurance_expiry), ('inspection', ${a}.inspection_expiry),
+    ('permit', ${a}.permit_expiry)) d(doc, expiry) WHERE d.expiry IS NOT NULL
+  UNION ALL SELECT 'driver_license', (e->>'license_expiry')::date, e->>'name' FROM jsonb_array_elements(${a}.drivers) e WHERE COALESCE(e->>'license_expiry', '') <> '')`;
+const today = (ctx) => localParts(ctx.clock(), ctx.tz).date;
+
+function filterSql(ctx, f, a = 'v') {
+  const where = [];
+  const args = [];
+  if (f.status && STATUSES.includes(f.status)) { where.push(`${a}.status = ?`); args.push(f.status); } else where.push(`${a}.status <> 'archived'`);
+  if (f.type && VEHICLE_TYPES.includes(f.type)) { where.push(`${a}.vehicle_type = ?`); args.push(f.type); }
+  if (f.fuel && FUELS.includes(f.fuel)) { where.push(`${a}.fuel = ?`); args.push(f.fuel); }
+  if (f.area) { where.push(`lower(${a}.owner_area) = lower(?)`); args.push(String(f.area)); }
+  if (f.registered_by) { where.push(`${a}.registered_by = ?`); args.push(Number(f.registered_by)); }
+  if (f.survey_id) { where.push(`${a}.survey_id = ?`); args.push(Number(f.survey_id)); }
+  if (f.from && isYmd(String(f.from))) { where.push(`${a}.local_date >= ?`); args.push(String(f.from)); }
+  if (f.to && isYmd(String(f.to))) { where.push(`${a}.local_date <= ?`); args.push(String(f.to)); }
+  if (['expired', 'due', 'ok'].includes(f.doc)) {
+    const d = today(ctx); const until = addDays(d, ALERT_DAYS);
+    const expired = `EXISTS (SELECT 1 FROM ${DOC_ROWS(a)} x WHERE x.expiry < ?::date)`;
+    const due = `EXISTS (SELECT 1 FROM ${DOC_ROWS(a)} x WHERE x.expiry >= ?::date AND x.expiry <= ?::date)`;
+    if (f.doc === 'expired') { where.push(expired); args.push(d); }
+    if (f.doc === 'due') { where.push(`${due} AND NOT ${expired}`); args.push(d, until, d); }
+    if (f.doc === 'ok') { where.push(`NOT ${due} AND NOT ${expired}`); args.push(d, until, d); }
+  }
+  if (f.q) {
+    const q = `%${String(f.q).trim().replace(/[%_\\]/g, '\\$&')}%`;
+    const qk = plateKey(f.q);
+    where.push(`(${a}.plate ILIKE ? OR (? <> '' AND ${a}.plate_key LIKE ?) OR ${a}.owner_name ILIKE ? OR ${a}.make ILIKE ? OR ${a}.model ILIKE ?
+      OR ${a}.chassis_no ILIKE ? OR ${a}.engine_no ILIKE ? OR ${a}.owner_phone ILIKE ?)`);
+    args.push(q, qk, `%${qk}%`, q, q, q, q, q, q);
+  }
+  return { w: `WHERE ${where.join(' AND ')}`, args };
+}
+
+export async function listVehicles(ctx, f = {}) {
+  const { w, args } = filterSql(ctx, f);
+  const limit = Math.min(Math.max(Number(f.limit) || 50, 1), 100);
+  const page = Math.max(Number(f.page) || 1, 1);
+  const d = today(ctx);
+  const [rows, tot] = await Promise.all([
+    ctx.db.all(`SELECT v.id, v.plate, v.vehicle_type, v.make, v.model, v.year, v.colour, v.fuel, v.owner_name, v.owner_phone, v.owner_area,
+        v.condition, v.status, v.local_date, v.registered_at, u.full_name registered_by_name,
+        (SELECT MIN(x.expiry) FROM ${DOC_ROWS('v')} x) next_expiry,
+        EXISTS (SELECT 1 FROM vehicles s WHERE s.plate_key = v.plate_key) at_station
+        FROM city_vehicles v JOIN users u ON u.id = v.registered_by ${w}
+        ORDER BY v.registered_at DESC, v.id DESC LIMIT ? OFFSET ?`, ...args, limit, (page - 1) * limit),
+    ctx.db.one(`SELECT COUNT(*) n FROM city_vehicles v ${w}`, ...args)
+  ]);
+  return {
+    rows: rows.map((r) => ({ ...r, ref: ref(r.id), doc_state: docState(r.next_expiry, d) })),
+    total: tot.n, page, pages: Math.max(1, Math.ceil(tot.n / limit))
+  };
+}
+
+function docState(expiry, d) {
+  if (!expiry) return 'unknown';
+  if (expiry < d) return 'expired';
+  return expiry <= addDays(d, ALERT_DAYS) ? 'due' : 'ok';
+}
+
+/** Documents expired or due within ALERT_DAYS, most overdue first. Unknown dates are skipped. */
+export async function documentAlerts(ctx, f = {}) {
+  const { w, args } = filterSql(ctx, { ...f, doc: undefined });
+  const d = today(ctx);
+  const rows = await ctx.db.all(`SELECT v.id, v.plate, v.owner_name, v.owner_phone, v.owner_area, x.doc, x.expiry, x.who, (x.expiry - ?::date) days_left
+      FROM city_vehicles v CROSS JOIN LATERAL ${DOC_ROWS('v')} x ${w} AND x.expiry <= ?::date
+      ORDER BY x.expiry, v.id LIMIT 1000`, d, ...args, addDays(d, ALERT_DAYS));
+  return {
+    expired: rows.filter((r) => r.days_left < 0).length,
+    due: rows.filter((r) => r.days_left >= 0).length,
+    rows: rows.map((r) => ({ ...r, ref: ref(r.id) }))
+  };
+}
+
+// ------------------------------------------------------------ statistics
+const AGE_BANDS = ['0-5', '6-10', '11-15', '16-20', '21+', 'unknown'];
+
+export async function vehicleStats(ctx, f = {}) {
+  const { w, args } = filterSql(ctx, { ...f, status: f.status === 'verified' ? 'verified' : undefined, doc: undefined });
+  const d = today(ctx); const until = addDays(d, ALERT_DAYS);
+  const year = Number(d.slice(0, 4));
+  const q = (sql, ...pre) => ctx.db.all(sql.replace('$W', w), ...pre, ...args);
+  const group = (col) => q(`SELECT ${col} k, COUNT(*) n, COALESCE(SUM(seats),0) seats FROM city_vehicles v $W GROUP BY ${col} ORDER BY n DESC, k`);
+  const docCase = (col) => `json_build_object('ok', COUNT(*) FILTER (WHERE ${col} > ?::date), 'due', COUNT(*) FILTER (WHERE ${col} >= ?::date AND ${col} <= ?::date),
+      'expired', COUNT(*) FILTER (WHERE ${col} < ?::date), 'unknown', COUNT(*) FILTER (WHERE ${col} IS NULL))`;
+  const [[totals], byType, byFuel, byArea, byCondition, ages, [docs], progress] = await Promise.all([
+    q(`SELECT COUNT(*) vehicles, COUNT(*) FILTER (WHERE status = 'verified') verified, COALESCE(SUM(seats),0) seats,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM vehicles s WHERE s.plate_key = v.plate_key)) at_station,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ${DOC_ROWS('v')} x WHERE x.expiry < ?::date)) with_expired_docs,
+        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM ${DOC_ROWS('v')} x WHERE x.expiry >= ?::date AND x.expiry <= ?::date)) with_due_docs,
+        AVG(? - year) FILTER (WHERE year IS NOT NULL) avg_age
+        FROM city_vehicles v $W`, d, d, until, year),
+    group('vehicle_type'), group('fuel'), group('owner_area'), group('condition'),
+    q(`SELECT CASE WHEN year IS NULL THEN 'unknown' WHEN ? - year <= 5 THEN '0-5' WHEN ? - year <= 10 THEN '6-10' WHEN ? - year <= 15 THEN '11-15'
+        WHEN ? - year <= 20 THEN '16-20' ELSE '21+' END band, COUNT(*) n FROM city_vehicles v $W GROUP BY 1`, year, year, year, year),
+    q(`SELECT ${docCase('insurance_expiry')} insurance, ${docCase('inspection_expiry')} inspection, ${docCase('permit_expiry')} permit FROM city_vehicles v $W`,
+      until, d, until, d, until, d, until, d, until, d, until, d),
+    q('SELECT local_date d, COUNT(*) n FROM city_vehicles v $W GROUP BY local_date ORDER BY local_date')
+  ]);
+  const share = (a, b) => (b ? Math.round((a / b) * 100) / 100 : null);
+  const ageMap = Object.fromEntries(ages.map((r) => [r.band, r.n]));
+  const fix = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Number(v)]));
+  return {
+    totals: { ...totals, avg_age: totals.avg_age == null ? null : Math.round(totals.avg_age * 10) / 10,
+      expired_rate: share(totals.with_expired_docs, totals.vehicles), verified_rate: share(totals.verified, totals.vehicles),
+      at_station_rate: share(totals.at_station, totals.vehicles) },
+    by_type: byType, by_fuel: byFuel, by_area: byArea, by_condition: byCondition,
+    by_age: AGE_BANDS.map((band) => ({ band, n: ageMap[band] || 0 })),
+    docs: { insurance: fix(docs.insurance), inspection: fix(docs.inspection), permit: fix(docs.permit) },
+    progress: progress.reduce((acc, r) => { acc.push({ ...r, cumulative: (acc.at(-1)?.cumulative || 0) + r.n }); return acc; }, [])
+  };
+}
+
+// ------------------------------------------------------------ CSV + meta
+const driversText = (ds) => (ds || []).map((x) => [x.name, x.phone, x.license_no, x.license_grade, x.license_expiry].filter(Boolean).join(' / ')).join('; ');
+
+export async function vehiclesCsv(ctx, f = {}) {
+  const { w, args } = filterSql(ctx, f);
+  const rows = await ctx.db.all(`SELECT v.*, u.full_name registered_by_name FROM city_vehicles v JOIN users u ON u.id = v.registered_by ${w}
+                                 ORDER BY v.id LIMIT 100000`, ...args);
+  const cols = ['ref', ...FIELDS, 'status', 'registered_by_name', 'registered_at', 'version'];
+  const out = [cols.join(',')];
+  for (const r of rows) out.push(cols.map((c) => csvEscape(c === 'ref' ? ref(r.id) : c === 'drivers' ? driversText(r.drivers) : r[c])).join(','));
+  return '\uFEFF' + out.join('\r\n');
+}
+
+export async function vehicleMeta(ctx) {
+  const { areas } = await surveyAreas(ctx);
+  const used = (await ctx.db.all("SELECT DISTINCT owner_area a FROM city_vehicles WHERE status <> 'archived' ORDER BY 1")).map((r) => r.a);
+  const seen = new Map();
+  for (const a of [...areas, ...used]) if (!seen.has(a.toLowerCase())) seen.set(a.toLowerCase(), a);
+  return { VEHICLE_TYPES, FUELS, CONDITIONS, LICENSE_GRADES, STATUSES, DOCS, ALERT_DAYS, areas: [...seen.values()] };
 }
