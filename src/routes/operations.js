@@ -27,6 +27,7 @@ export function operationRoutes(ctx) {
 
   // ----------------------------------------------------------- vehicles
   r.get('/vehicles', requirePerm('vehicles.view'), async (req, res) => res.json(await V.listVehicles(ctx, req.query)));
+  r.get('/vehicles/check', requirePerm('vehicles.check'), async (req, res) => res.json(await V.checkVehicle(ctx, req.user, String(req.query.plate || ''), req.ip)));
   r.get('/vehicles/lookup', requirePerm('vehicles.view'), async (req, res) => {
     const v = await V.findVehicleByPlate(ctx, String(req.query.plate || ''));
     res.json({ found: !!v, vehicle: v || null });

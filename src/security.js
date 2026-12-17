@@ -22,6 +22,7 @@ export const PERMISSIONS = {
   'adjustments.request': ['payment_officer', 'station_admin'],
   'adjustments.decide': ['station_admin'],
   'inspections.create': ['field_inspector', 'station_admin'],
+  'vehicles.check': ['field_inspector', 'station_admin'], // Mirkaneessi: receipt + recent history by plate
   'inspections.view': ['field_inspector', 'station_admin'],
   'alerts.view': ['station_admin'],
   'alerts.ack': ['station_admin'],

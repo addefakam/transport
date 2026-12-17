@@ -11,7 +11,7 @@ const NUMERIC_SETTINGS = {
   exit_cooldown_minutes: [1, 1440], idle_days_threshold: [1, 90], revenue_drop_pct: [5, 95], officer_low_pct: [5, 95],
   low_service_pct: [5, 100], analysis_interval_minutes: [1, 1440],
   session_hours: [1, 72], session_idle_minutes: [5, 1440], max_failed_logins: [3, 20], lockout_minutes: [1, 1440],
-  operating_start_hour: [0, 23], operating_end_hour: [0, 23], survey_edit_hours: [0, 720]
+  operating_start_hour: [0, 23], operating_end_hour: [0, 23], survey_edit_hours: [0, 720], receipt_valid_hours: [0, 168]
 };
 
 function tempPassword() {

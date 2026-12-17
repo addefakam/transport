@@ -1,7 +1,7 @@
 // Vehicle registry, service routes and the approval-gated change workflow.
 import { audit } from '../audit.js';
 import { publish } from '../live.js';
-import { bad, conflict, notFound, num, plateKey, str, validatePlate, round2 } from '../util.js';
+import { bad, conflict, localParts, notFound, num, plateKey, settingNum, str, validatePlate, round2 } from '../util.js';
 import { raiseAlert } from './alerts.js';
 import { FINDING_LABELS } from './inspections.js';
 
@@ -276,4 +276,45 @@ export async function flagUnregistered(ctx, plate, source, refId) {
     message: `${plate}: konkolaataan sirna keessatti hin galmoofne ${source} irratti argame.`,
     ref_type: source, ref_id: refId, dedup_key: `unreg:${plateKey(plate)}:${source}:${refId ?? ''}:${ctx.clock().toISOString().slice(0, 13)}`
   });
+}
+
+// ------------------------------------------------------------ vehicle check
+/**
+ * Mirkaneessi: has this car passed the station properly (valid receipt), and
+ * what happened to it recently? Every check is written to the audit trail.
+ * Valid receipt = non-voided exit transaction today (local date), or within
+ * `receipt_valid_hours` when that setting is above 0.
+ */
+export async function checkVehicle(ctx, user, rawPlate, ip) {
+  const { plate, key } = validatePlate(rawPlate);
+  const db = ctx.db;
+  const now = ctx.clock();
+  const today = localParts(now, ctx.tz).date;
+  const hours = await settingNum(db, 'receipt_valid_hours', 0);
+  const v = await db.one(`SELECT v.id, v.plate, v.status, v.owner_name, v.owner_phone, v.driver_name, v.driver_phone, v.driver_license,
+      v.vehicle_type, v.capacity, v.service_obligation, v.registered_at, r.code route_code, r.name route_name, r.fee, r.active route_active
+      FROM vehicles v JOIN routes r ON r.id = v.route_id WHERE v.plate_key = ?`, key);
+  const plateMatch = "regexp_replace(upper(plate), '[^A-Z0-9ሀ-፿]', '', 'g') = ?"; // same rule as plateKey()
+  const [receipts, blocked, inspections, events] = await Promise.all([
+    v ? db.all(`SELECT t.id, t.tx_no, t.created_at, t.local_date, t.amount, t.effective_amount, t.status, t.officer_name, r.code route_code
+                FROM transactions t JOIN routes r ON r.id = t.route_id WHERE t.vehicle_id = ? ORDER BY t.created_at DESC LIMIT 10`, v.id) : [],
+    db.all(`SELECT a.at, a.reason, u.full_name officer_name FROM exit_attempts a LEFT JOIN users u ON u.id = a.officer_id
+            WHERE ${v ? 'a.vehicle_id = ? OR ' : ''}${plateMatch.replaceAll('plate', 'a.plate')} ORDER BY a.at DESC LIMIT 10`, ...(v ? [v.id] : []), key),
+    db.all(`SELECT i.id, i.kind, i.at, i.observed_status, i.location_text, i.findings, i.discrepancy_count, u.full_name inspector_name
+            FROM inspections i JOIN users u ON u.id = i.inspector_id
+            WHERE ${v ? 'i.vehicle_id = ? OR ' : ''}${plateMatch.replaceAll('plate', 'i.plate')} ORDER BY i.at DESC LIMIT 5`, ...(v ? [v.id] : []), key),
+    v ? db.all(`SELECT e.event_type, e.detail, e.at, u.full_name actor_name FROM vehicle_events e LEFT JOIN users u ON u.id = e.actor_id
+                WHERE e.vehicle_id = ? ORDER BY e.at DESC, e.id DESC LIMIT 10`, v.id) : []
+  ]);
+  const valid = (r) => r.status !== 'voided' && (hours > 0 ? now.getTime() - Date.parse(r.created_at) <= hours * 3600_000 : r.local_date === today);
+  const lastReceipt = receipts.find((r) => r.status !== 'voided') || null;
+  const verdict = !v ? 'not_registered' : v.status === 'retired' ? 'retired' : v.status === 'suspended' ? 'suspended'
+    : receipts.some(valid) ? 'passed' : 'no_receipt';
+  await audit(ctx, user, 'vehicle.check', 'vehicle', v?.id ?? null, { plate, verdict }, ip);
+  return {
+    plate: v?.plate || plate, registered: !!v, verdict, rule: { hours, today },
+    vehicle: v || null, last_receipt: lastReceipt, receipts, blocked,
+    inspections: inspections.map((i) => ({ ...i, findings: i.findings.map((f) => ({ ...f, label: FINDING_LABELS[f.code] })) })),
+    events
+  };
 }

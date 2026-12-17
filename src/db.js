@@ -532,7 +532,8 @@ export const DEFAULT_SETTINGS = {
   operating_start_hour: '5',
   operating_end_hour: '21',
   survey_areas: '',
-  survey_edit_hours: '48'
+  survey_edit_hours: '48',
+  receipt_valid_hours: '0'
 };
 
 /** Create / upgrade the schema. Idempotent and safe to run concurrently. */
