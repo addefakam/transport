@@ -19,6 +19,7 @@
 - Photos: reuse inspection photo rules (jpeg/png/webp data URL, magic bytes, ≤ 3 MB) — move `parsePhoto` to `src/util.js` and import it in both places.
 - Alert window: 30 days. Station link is automatic by `plate_key`, never stored.
 - No change to station registration, exits or approval behaviour.
+- No GPS location on vehicle profiles (owner decision).
 
 ## Review Focus
 - Same car typed differently ("3-12345 OR" vs "3 12345or", VIN with spaces/lowercase) → treated as the same car (409 `DUPLICATE_VEHICLE`). Test in Task 1.
@@ -43,7 +44,7 @@
 - Produces (util): `parsePhoto(dataUrl) → {mime, data} | null`, `vinKey(v) → string|null` (uppercase, A–Z0–9 only).
 - Routes: `POST /api/city-vehicles`, `GET/PUT /api/city-vehicles/:id`, `POST /api/city-vehicles/:id/status`, `GET /api/city-vehicles/:id/photo/:slot` (slot `front|side`).
 
-Columns of `city_vehicles`: `plate, plate_key UNIQUE (partial: WHERE status <> 'archived'), plate_region, chassis_no, chassis_key, engine_no, engine_key, vehicle_type, make, model, year, colour, seats, load_kg, fuel, owner_name, owner_phone, owner_phone_key, owner_national_id, owner_area, owner_kebele, survey_id REFERENCES transport_surveys, drivers JSONB, insurance_company, insurance_expiry DATE, inspection_expiry DATE, permit_no, permit_expiry DATE, usual_area, usual_route, condition, lat, lng, gps_accuracy, notes, status, registered_by, registered_at, updated_at, local_date, version`. Indexes on chassis_key, engine_key, owner_phone_key, vehicle_type, owner_area.
+Columns of `city_vehicles`: `plate, plate_key UNIQUE (partial: WHERE status <> 'archived'), plate_region, chassis_no, chassis_key, engine_no, engine_key, vehicle_type, make, model, year, colour, seats, load_kg, fuel, owner_name, owner_phone, owner_phone_key, owner_national_id, owner_area, owner_kebele, survey_id REFERENCES transport_surveys, drivers JSONB, insurance_company, insurance_expiry DATE, inspection_expiry DATE, permit_no, permit_expiry DATE, usual_area, usual_route, condition, notes, status, registered_by, registered_at, updated_at, local_date, version`. Indexes on chassis_key, engine_key, owner_phone_key, vehicle_type, owner_area.
 
 Required fields: plate, vehicle_type, owner_name, owner_area.
 
@@ -104,7 +105,7 @@ Required fields: plate, vehicle_type, owner_name, owner_area.
 
 - [ ] **Step 1: Add e2e checks** in `scripts/e2e.js`: surveyor opens `#fleet`, fills plate/type/owner/area + one driver, submits → success and ref `CV-`; duplicate plate shows duplicate message; admin sees it in `#fleet-records`, verifies; `#fleet-stats` renders at least one chart; mobile viewport nav shows the three new entries.
 - [ ] **Step 2: Run** `NODE_PATH=$(npm root -g) npm run test:e2e` — new checks fail.
-- [ ] **Step 3: Implement** form sections: Identity, Vehicle, Owner, Drivers (add/remove rows, max 10), Documents, Operation & GPS, Photos (camera capture, client downscale to ≤1600 px JPEG), with localStorage draft `fleet-draft:<userId>` (same pattern as survey) and highlighted invalid fields; expiry badges (red expired / amber due / grey unknown). No inline handlers (CSP).
+- [ ] **Step 3: Implement** form sections: Identity, Vehicle, Owner, Drivers (add/remove rows, max 10), Documents, Operation, Photos (camera capture, client downscale to ≤1600 px JPEG), with localStorage draft `fleet-draft:<userId>` (same pattern as survey) and highlighted invalid fields; expiry badges (red expired / amber due / grey unknown). No inline handlers (CSP).
 - [ ] **Step 4: Run** e2e and `npm test` — pass; take desktop + mobile screenshots and look at them.
 - [ ] **Step 5: Commit** `Fleet register: pages, translations, e2e`.
 

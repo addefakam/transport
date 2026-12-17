@@ -15,7 +15,7 @@ auditable.
   provider's survey record), drivers (list: name, phone, licence no., grade,
   expiry), documents (insurance company + expiry, annual inspection expiry,
   transport permit no. + expiry), operation (usual area/route, condition,
-  station link by plate — automatic), photos (front, side) and GPS at capture.
+  station link by plate — automatic), photos (front, side). No GPS location.
 - Duplicate blocking on plate key, chassis key or engine key.
 - Full edit history (revisions, no delete), verify / archive / restore by admin.
 - Document alerts: expired or due within 30 days (insurance, inspection,
