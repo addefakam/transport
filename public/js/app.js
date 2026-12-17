@@ -17,6 +17,7 @@ const PAGES = {
   exit: { icon: '⇥', label: 'nav_exit', perms: ['exit.approve'], render: ops.exitPage },
   'my-transactions': { icon: '≡', label: 'nav_my_tx', perms: ['transactions.view.own'], render: ops.transactionsPage },
   inspect: { icon: '⌖', label: 'nav_inspection', perms: ['inspections.create'], render: ops.inspectPage },
+  check: { icon: '✓', label: 'nav_check', perms: ['vehicles.check'], render: ops.checkPage },
   vehicles: { icon: '⛟', label: 'nav_vehicles', perms: ['vehicles.manage', 'vehicles.view'], render: ops.vehiclesPage, hideFor: ['payment_officer', 'field_inspector'] },
   routes: { icon: '⤳', label: 'nav_routes', perms: ['routes.manage'], render: ops.routesPage },
   transactions: { icon: '≡', label: 'nav_transactions', perms: ['transactions.view.all'], render: ops.transactionsPage },

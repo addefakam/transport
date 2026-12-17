@@ -446,7 +446,7 @@ export async function routesPage(main) {
 }
 
 // ======================================================= FIELD INSPECTION
-export async function inspectPage(main) {
+export async function inspectPage(main, { params = [] } = {}) {
   const routes = (await get('/api/routes')).rows;
   const surprise = session.user.role === 'station_admin';
   main.innerHTML = html`<div class="page inspect-page">
@@ -521,6 +521,9 @@ export async function inspectPage(main) {
     if (!gps) captureGps();
   });
 
+  // opened from the check page (#inspect/<plate>): plate filled in and looked up
+  if (params[0]) { ip.value = decodeURIComponent(params[0]).toUpperCase(); $('#lookup').requestSubmit(); }
+
   $('#insp-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button.btn-lg');
@@ -584,3 +587,68 @@ export async function inspectionsPage(main) {
 }
 
 export { fmtPct };
+
+// ============================================================ VEHICLE CHECK
+const VERDICT = { passed: 'good', no_receipt: 'bad', not_registered: 'bad', suspended: 'bad', retired: 'bad' };
+
+/** Mirkaneessi: type a plate → did the car pass properly (receipt) + its recent history. */
+export async function checkPage(main) {
+  main.innerHTML = html`<div class="page check-page">
+    <div class="page-head"><div><h1>${t('ck_title')}</h1><p class="muted">${t('ck_help')}</p></div></div>
+    <form id="ck-form" class="card lookup"><label for="ck-plate" class="plate-label">${t('plate')}</label>
+      <div class="input-btn"><input id="ck-plate" class="plate-input sm" required maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="3-12345 OR" autocomplete="off">
+      <button class="btn btn-primary">${t('ck_check')}</button></div></form>
+    <div id="ck-out" aria-live="polite"></div></div>`.html;
+  const input = $('#ck-plate');
+  input.addEventListener('input', () => { input.value = input.value.toUpperCase(); });
+  input.focus();
+  $('#ck-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const plate = input.value.trim();
+    if (!plate) return;
+    $('#ck-out').innerHTML = html`<div class="loading">${t('loading')}</div>`.html;
+    let r;
+    try { r = await get(`/api/vehicles/check?plate=${encodeURIComponent(plate)}`); } catch (err) { $('#ck-out').innerHTML = html`<div class="alert-box bad">${errMsg(err)}</div>`.html; return; }
+    const v = r.vehicle;
+    const lr = r.last_receipt;
+    const rule = r.rule.hours ? t('ck_rule_hours').replace('{h}', r.rule.hours) : t('ck_rule_today');
+    const detail = {
+      passed: html`${t('ck_receipt')} <b class="mono">${lr?.tx_no}</b> · ${fmtDateTime(lr?.created_at)} · ${fmtMoney(lr?.effective_amount)} · ${lr?.officer_name}`,
+      no_receipt: lr ? html`${t('ck_last_receipt')}: <b class="mono">${lr.tx_no}</b> · ${fmtDateTime(lr.created_at)}` : t('ck_never_paid'),
+      not_registered: t('ck_not_registered_help'),
+      suspended: t('ck_suspended_help'),
+      retired: t('ck_retired_help')
+    }[r.verdict];
+    $('#ck-out').innerHTML = html`
+      <div class="verdict verdict-${r.verdict} verdict-${VERDICT[r.verdict]}" role="status">
+        <div class="verdict-icon" aria-hidden="true">${r.verdict === 'passed' ? '✓' : '✕'}</div>
+        <div><div class="verdict-title">${t(`ck_v_${r.verdict}`)}</div><div class="verdict-plate mono">${r.plate}</div>
+          <div class="small">${detail}</div><div class="small muted">${rule}</div></div></div>
+      <div class="btn-row"><a class="btn btn-ghost" id="ck-inspect" href="#inspect/${encodeURIComponent(r.plate)}">⌖ ${t('ck_record_inspection')}</a></div>
+      <div class="grid-2">
+        ${v ? html`<section class="card"><h2>${t('ck_vehicle')}</h2>
+          <div class="sys-head"><b class="pv-plate">${v.plate}</b>${vstatus(v.status)}</div>
+          <dl class="dl"><dt>${t('route')}</dt><dd><b>${v.route_code}</b> · ${v.route_name} · ${fmtMoney(v.fee)}</dd>
+            <dt>${t('vehicle_type')}</dt><dd>${t(`vt_${v.vehicle_type}`)}${v.capacity ? ` · ${v.capacity}` : ''}</dd>
+            <dt>${t('owner')}</dt><dd>${v.owner_name}${v.owner_phone ? html` · <a href="tel:${v.owner_phone}">${v.owner_phone}</a>` : ''}</dd>
+            <dt>${t('driver')}</dt><dd>${v.driver_name}${v.driver_phone ? html` · <a href="tel:${v.driver_phone}">${v.driver_phone}</a>` : ''}${v.driver_license ? html`<br><small class="muted">${v.driver_license}</small>` : ''}</dd>
+            <dt>${t('registered_at')}</dt><dd>${fmtDateTime(v.registered_at)}</dd></dl></section>` : ''}
+        <section class="card"><h2>${t('ck_receipts')} <span class="count">${r.receipts.length}</span></h2>
+          <div id="ck-receipts">${tableHtml([
+            { label: t('time'), render: (x) => fmtDateTime(x.created_at) }, { label: t('tx_no'), render: (x) => html`<span class="mono">${x.tx_no}</span>` },
+            { label: t('amount'), num: true, render: (x) => fmtMoney(x.effective_amount) }, { label: t('status'), render: (x) => txstatus(x.status) },
+            { label: t('officer'), key: 'officer_name' }
+          ], r.receipts, { empty: t('ck_never_paid') })}</div></section>
+        <section class="card"><h2>${t('ck_blocked')} <span class="count">${r.blocked.length}</span></h2>${tableHtml([
+          { label: t('time'), render: (x) => fmtDateTime(x.at) }, { label: t('ck_reason'), render: (x) => t(`ck_br_${x.reason}`) },
+          { label: t('officer'), render: (x) => x.officer_name || '—' }
+        ], r.blocked, { empty: t('none') })}</section>
+        <section class="card"><h2>${t('nav_inspections')} <span class="count">${r.inspections.length}</span></h2>${tableHtml([
+          { label: t('time'), render: (x) => fmtDateTime(x.at) }, { label: t('kind'), render: (x) => t(`kind_${x.kind}`) },
+          { label: t('inspector'), key: 'inspector_name' },
+          { label: t('ck_findings'), wrap: true, render: (x) => (x.findings.length ? html`${x.findings.map((f) => badge(f.label || f.code, 'bad'))}` : badge(t('ck_no_findings'), 'good')) }
+        ], r.inspections, { empty: t('none') })}</section>
+        ${v ? html`<section class="card"><h2>${t('events')}</h2><ul class="timeline">${r.events.map((e) => html`<li><b>${t(`ev_${e.event_type}`)}</b> <span class="muted small">${fmtDateTime(e.at)} · ${e.actor_name || ''}</span>${e.detail ? html`<div class="small mono">${summarizeDetail(e.detail)}</div>` : ''}</li>`)}</ul></section>` : ''}
+      </div>`.html;
+  });
+}

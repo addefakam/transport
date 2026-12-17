@@ -398,3 +398,12 @@ ul.changes s { color: var(--text-2); }
   body.field-mode .sticky-actions { bottom: 4.6rem; }
   body.field-mode .user-chip span:not(.avatar) { display: none; }
 }
+
+/* ---- vehicle check verdict */
+.verdict { display: flex; gap: 1rem; align-items: center; padding: 1rem 1.25rem; border-radius: 14px; margin-bottom: 1rem; color: #fff; }
+.verdict-good { background: #1f7a4a; }
+.verdict-bad { background: #b3261e; }
+.verdict-icon { font-size: 2.4rem; font-weight: 800; line-height: 1; width: 3rem; text-align: center; }
+.verdict-title { font-size: 1.3rem; font-weight: 800; letter-spacing: .02em; }
+.verdict-plate { font-size: 1.1rem; margin: .15rem 0 .35rem; }
+.verdict .muted { color: rgba(255,255,255,.85); }

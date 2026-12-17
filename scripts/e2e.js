@@ -115,6 +115,24 @@ try {
 
   // ------------------------------------------------ field inspector
   const I = await login('inspector', { width: 390, height: 844 });
+  await check('inspector checks a car that paid today: PASSED with receipt history', async () => {
+    await I.page.goto(`${base}/#check`);
+    await I.page.fill('#ck-plate', '3 54321 or');
+    await I.page.click('#ck-form button');
+    await I.page.waitForSelector('.verdict.verdict-passed');
+    assert.match(await I.page.textContent('.verdict'), /EX-\d{8}-\d{5}/);
+    assert.ok(await I.page.locator('#ck-receipts tbody tr').count() >= 1);
+    await shot(I.page, 'check-passed');
+  });
+  await check('unknown plate shows NOT REGISTERED; record inspection opens with the plate filled', async () => {
+    await I.page.fill('#ck-plate', 'AB-7777');
+    await I.page.click('#ck-form button');
+    await I.page.waitForSelector('.verdict.verdict-not_registered');
+    await I.page.click('#ck-inspect');
+    await I.page.waitForSelector('#insp-form:not([hidden])');
+    assert.equal(await I.page.inputValue('#ip'), 'AB-7777');
+    await I.page.goto(`${base}/#inspect`);
+  });
   await check('inspector records a field inspection; system flags discrepancies', async () => {
     await I.page.fill('#ip', 'XX-1234');
     await I.page.click('#lookup button');

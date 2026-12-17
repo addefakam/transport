@@ -338,6 +338,34 @@ Object.assign(en, {
   main_not_for_role: 'The transport survey and vehicle register are in the separate "Transport Survey" app.', main_open_field: 'Open Transport Survey'
 });
 
+// ---- Vehicle check (Mirkaneessi)
+Object.assign(om, {
+  nav_check: 'Mirkaneessi', ck_title: 'Konkolaataa mirkaneessi', ck_help: 'Lakkoofsa gabatee barreessi: konkolaataan kun kaffaltii raawwatee (nagahee qabee) karaa sirriin ba\'eera moo? Seenaa isaa dhiyoo ilaali.',
+  ck_check: 'Mirkaneessi', ck_v_passed: 'SIRRIIN BA\'E — nagahee qaba', ck_v_no_receipt: 'NAGAHEE HIN QABU', ck_v_not_registered: 'HIN GALMOOFNE',
+  ck_v_suspended: 'TAJAAJILA IRRAA DHAABBATE', ck_v_retired: 'TAJAAJILA IRRAA BA\'E',
+  ck_receipt: 'Nagahee', ck_last_receipt: 'Nagahee dhumaa', ck_never_paid: 'Nagaheen kamiyyuu hin jiru.',
+  ck_not_registered_help: 'Konkolaataan kun sirna keessatti hin galmoofne — buufata irraa ba\'uu hin qabu.',
+  ck_suspended_help: 'Konkolaataan kun tajaajila irraa dhaabbateera — ba\'uu hin qabu.', ck_retired_help: 'Konkolaataan kun tajaajila irraa guutummaan ba\'eera.',
+  ck_rule_today: 'Seera: nagahee har\'aa (guyyaa naannoo)', ck_rule_hours: 'Seera: nagahee sa\'aatii {h} darban keessaa',
+  ck_record_inspection: 'Sakatta\'iinsa galmeessi', ck_vehicle: 'Konkolaataa', ck_receipts: 'Nagahee dhumaa (10)', ck_blocked: 'Yaalii ba\'umsaa dhorkame',
+  ck_reason: 'Sababa', ck_findings: 'Argannoo', ck_no_findings: 'Rakkoo hin qabu',
+  ck_br_unregistered: 'Hin galmoofne', ck_br_suspended: 'Dhaabbate', ck_br_retired: 'Tajaajila irraa ba\'e', ck_br_duplicate: 'Irra deddeebi\'aa (daqiiqaa 20 keessatti)', ck_br_route_inactive: 'Kallattiin hojii irra hin jiru',
+  set_receipt_valid_hours: 'Nagaheen sa\'aatii meeqaaf hojjeta (0 = har\'a qofa)'
+});
+Object.assign(en, {
+  nav_check: 'Check vehicle', ck_title: 'Check a vehicle', ck_help: 'Type the plate: did this vehicle pay and leave the station properly (has a receipt)? See its recent history.',
+  ck_check: 'Check', ck_v_passed: 'PASSED — has a receipt', ck_v_no_receipt: 'NO RECEIPT', ck_v_not_registered: 'NOT REGISTERED',
+  ck_v_suspended: 'SUSPENDED FROM SERVICE', ck_v_retired: 'RETIRED',
+  ck_receipt: 'Receipt', ck_last_receipt: 'Last receipt', ck_never_paid: 'No receipt at all.',
+  ck_not_registered_help: 'This vehicle is not registered in the system — it must not leave the station.',
+  ck_suspended_help: 'This vehicle is suspended — it must not leave.', ck_retired_help: 'This vehicle has been permanently retired.',
+  ck_rule_today: 'Rule: receipt from today (local date)', ck_rule_hours: 'Rule: receipt within the last {h} hours',
+  ck_record_inspection: 'Record inspection', ck_vehicle: 'Vehicle', ck_receipts: 'Last receipts (10)', ck_blocked: 'Blocked exit attempts',
+  ck_reason: 'Reason', ck_findings: 'Findings', ck_no_findings: 'No problem',
+  ck_br_unregistered: 'Not registered', ck_br_suspended: 'Suspended', ck_br_retired: 'Retired', ck_br_duplicate: 'Repeat (within 20 minutes)', ck_br_route_inactive: 'Route inactive',
+  set_receipt_valid_hours: 'Receipt valid for (hours, 0 = today only)'
+});
+
 const dicts = { om, en };
 let lang = localStorage.getItem('lang') || 'om';
 export const getLang = () => lang;

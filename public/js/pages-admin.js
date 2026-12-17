@@ -63,13 +63,13 @@ export async function settingsPage(main) {
   const s = (await get('/api/admin/settings')).settings;
   const groups = [
     ['station_name', 'currency'],
-    ['exit_cooldown_minutes', 'operating_start_hour', 'operating_end_hour'],
+    ['exit_cooldown_minutes', 'operating_start_hour', 'operating_end_hour', 'receipt_valid_hours'],
     ['idle_days_threshold', 'revenue_drop_pct', 'officer_low_pct', 'low_service_pct', 'analysis_interval_minutes'],
     ['session_hours', 'session_idle_minutes', 'max_failed_logins', 'lockout_minutes'],
     ['survey_edit_hours']
   ];
   main.innerHTML = html`<div class="page"><div class="page-head"><h1>${t('settings_title')}</h1></div>
-    <form id="sf" class="form">${groups.map((g) => html`<section class="card grid-2">${g.map((k) => html`<label>${t(`set_${k}`)}<input name="${k}" value="${s[k]}" ${raw(['station_name', 'currency'].includes(k) ? 'required' : 'type="number" required')}></label>`)}</section>`)}
+    <form id="sf" class="form">${groups.map((g) => html`<section class="card grid-2">${g.map((k) => html`<label>${t(`set_${k}`)}<input name="${k}" value="${s[k] ?? (k === 'receipt_valid_hours' ? 0 : '')}" ${raw(['station_name', 'currency'].includes(k) ? 'required' : 'type="number" required')}></label>`)}</section>`)}
     <section class="card"><label>${t('set_survey_areas')}<textarea name="survey_areas" rows="3" maxlength="4000" placeholder="…">${s.survey_areas || ''}</textarea></label></section>
     <div class="form-actions"><button class="btn btn-primary">${t('save')}</button></div></form></div>`.html;
   $('#sf').addEventListener('submit', async (e) => {

@@ -128,6 +128,14 @@ konkolaataa hin galmoofne, kallattii hayyamameen ala, osoo dhaabbatee hojii irra
 **kaffaltii galmeeffame malee ba'uu**, konkolaachisaa wal hin simne. Bu'aan daashboordii fi akeekkachiisaan bulchaa gaha.
 Bulchaan yoo galmeesse "sakatta'iinsa tasaa" jedhamee kuufama.
 
+### Konkolaataa mirkaneessi (Vehicle check — `#check`)
+Sakatta'aan dirree fi bulchaan buufataa lakkoofsa gabatee barreessanii konkolaataan **nagahee qabee sirriin ba'e moo**
+ilaalu. Murtii: **SIRRIIN BA'E** (nagahee seera keessaa qaba), **NAGAHEE HIN QABU**, **HIN GALMOOFNE**, **DHAABBATE**,
+**TAJAAJILA IRRAA BA'E**. Kana malees: odeeffannoo konkolaataa, nagahee 10 dhumaa, yaalii ba'umsaa dhorkaman,
+sakatta'iinsota 5 dhumaa fi seenaa konkolaataa. Mallattoo "Sakatta'iinsa galmeessi" gabatee guutee fuula sakatta'iinsaa banu.
+Mirkaneessi hundi audit trail keessatti galmaa'a. Seera nagahee: Qindaa'ina → *Nagaheen sa'aatii meeqaaf hojjeta*
+(`receipt_valid_hours`; 0 = nagahee guyyaa har'aa qofa, 1–168 = sa'aatii darban keessaa).
+
 ### Daashboordii, xiinxala, gabaasa
 Daashboordiin feed taateewwanii (`/api/live`, polling) fayyadamee yeroo qabatamaatti haaromfama. Lakkoofsi hundi database irraa
 herregama. Galiin eegamu = konkolaataa hojii irra jiru × kaffaltii kallattii × imala eegamu guyyaatti; har'aaf
@@ -204,6 +212,7 @@ kallattii ala socho'uu, garaagarummaa sakatta'iinsaa, konkolaataa hin galmoofne.
 | Sirreeffama gaafachuu / murteessuu | ✔ / ✔ | kan ofii / – | – | – | – |
 | Konkolaataa, kallattii, hayyama jijjiiramaa | ✔ | ilaaluu | ilaaluu | – | – |
 | Sakatta'iinsa | tasaa | – | dirree (kan ofii ilaala) | – | – |
+| Konkolaataa mirkaneessi (`#check`) | ✔ | – | ✔ | – | – |
 | Daashboordii, xiinxala, gabaasa, akeekkachiisa | ✔ | – | – | – | – |
 | Qorannoo geejjibaa: galmeessuu | ✔ | – | ✔ | ✔ | – |
 | Qorannoo: galmee ilaaluu | hunda | – | kan ofii | kan ofii | – |
