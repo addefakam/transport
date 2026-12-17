@@ -264,3 +264,45 @@ describe('city vehicle profiles — records, alerts, stats, export', () => {
     assert.equal(data.tables.city_vehicles.length, 6);
   });
 });
+
+describe('city vehicle profiles — survey link', () => {
+  let t; let sv; let sv2; let survey;
+  before(async () => {
+    t = await fixture({ start: '2026-12-01T07:00:00Z' });
+    t.ids.sv = await t.mkUser('sv1', 'surveyor', 'Qorataa Tokko');
+    t.ids.sv2 = await t.mkUser('sv2', 'surveyor', 'Qorataa Lama');
+    sv = await t.as('sv1'); sv2 = await t.as('sv2');
+    const s = await sv.post('/api/surveys', { provider_name: 'Tolaa Gammadaa', provider_type: 'minibus_taxi', area: 'Boolee', vehicles_total: 2, plates: '3-40001 OR, 3-40002 OR' });
+    assert.equal(s.status, 201, JSON.stringify(s.body));
+    survey = s.body;
+  });
+  after(async () => t.close());
+
+  test('profile links to a survey record; survey detail lists linked profiles', async () => {
+    const a = await sv2.post('/api/city-vehicles', profile({ plate: '3-40001 OR', chassis_no: null, engine_no: null }));
+    assert.equal(a.status, 201);
+    const b = await sv2.post('/api/city-vehicles', profile({ plate: '3-49999 OR', chassis_no: null, engine_no: null, survey_id: survey.id }));
+    assert.equal(b.status, 201, JSON.stringify(b.body));
+    assert.equal(b.body.survey.ref, survey.ref);
+    assert.equal(b.body.survey.provider_name, 'Tolaa Gammadaa');
+    const s = await t.admin.get(`/api/surveys/${survey.id}`);
+    assert.deepEqual(s.body.city_vehicles.map((v) => v.plate).sort(), ['3-40001 OR', '3-49999 OR'], 'by plate and by survey_id');
+    assert.match(s.body.city_vehicles[0].ref, /^CV-/);
+  });
+
+  test('bad survey_id rejected', async () => {
+    const r = await sv.post('/api/city-vehicles', profile({ plate: '3-48888 OR', chassis_no: null, engine_no: null, survey_id: 99999 }));
+    assert.equal(r.status, 400);
+    assert.equal(r.body.error.code, 'INVALID_SURVEY');
+    assert.equal(r.body.error.field, 'survey_id');
+  });
+
+  test('plate lookup returns only public fields, any author', async () => {
+    const r = await sv.get('/api/city-vehicles/lookup?q=4000');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.map((x) => x.plate), ['3-40001 OR']);
+    assert.deepEqual(Object.keys(r.body[0]).sort(), ['id', 'make', 'model', 'plate', 'vehicle_type']);
+    assert.deepEqual((await sv.get('/api/city-vehicles/lookup?q=')).body, []);
+    assert.equal((await t.off1.get('/api/city-vehicles/lookup?q=4000')).status, 403);
+  });
+});

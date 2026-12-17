@@ -186,15 +186,18 @@ export async function getSurvey(ctx, id, user = null) {
   if (!s) throw notFound('SURVEY_NOT_FOUND', 'Galmeen qorannoo hin argamne');
   if (user && !can(user.role, 'survey.view.all') && s.surveyor_id !== user.id) throw forbidden('FORBIDDEN', 'Hayyama hin qabdu');
   const keys = s.plates.map(plateKey);
-  const [revisions, registered] = await Promise.all([
+  const [revisions, registered, profiles] = await Promise.all([
     ctx.db.all(`SELECT r.version, r.action, r.changes, r.changed_at, u.full_name changed_by_name FROM survey_revisions r
                 JOIN users u ON u.id = r.changed_by WHERE r.survey_id = ? ORDER BY r.version DESC`, id),
     keys.length ? ctx.db.all(`SELECT v.id, v.plate, v.status, r.code route_code FROM vehicles v JOIN routes r ON r.id = v.route_id
-                              WHERE v.plate_key = ANY(?::text[])`, keys) : []
+                              WHERE v.plate_key = ANY(?::text[])`, keys) : [],
+    ctx.db.all(`SELECT id, plate, make, model, vehicle_type FROM city_vehicles
+                WHERE status <> 'archived' AND (survey_id = ? OR plate_key = ANY(?::text[])) ORDER BY plate`, id, keys)
   ]);
   return {
     ...s, ref: ref(s.id), revisions,
     station_vehicles: registered,
+    city_vehicles: profiles.map((p) => ({ ...p, ref: `CV-${String(p.id).padStart(5, '0')}` })),
     can_edit: user ? await canEdit(ctx, user, s) : undefined
   };
 }

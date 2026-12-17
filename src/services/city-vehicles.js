@@ -18,7 +18,7 @@ const MAX_DRIVERS = 10;
 
 // Editable fields, in display order (validation, diffs and CSV).
 export const FIELDS = ['plate', 'plate_region', 'chassis_no', 'engine_no', 'vehicle_type', 'make', 'model', 'year', 'colour', 'seats', 'load_kg', 'fuel',
-  'owner_name', 'owner_phone', 'owner_national_id', 'owner_area', 'owner_kebele', 'drivers',
+  'owner_name', 'owner_phone', 'owner_national_id', 'owner_area', 'owner_kebele', 'survey_id', 'drivers',
   'insurance_company', 'insurance_expiry', 'inspection_expiry', 'permit_no', 'permit_expiry',
   'usual_area', 'usual_route', 'condition', 'notes'];
 const IDENTITY = ['plate', 'chassis_no', 'engine_no'];
@@ -83,6 +83,7 @@ function validate(b, today) {
     owner_national_id: str(b.owner_national_id, { field: 'owner_national_id', max: 40 }),
     owner_area: str(b.owner_area, { field: 'owner_area', required: true, max: 120 }),
     owner_kebele: str(b.owner_kebele, { field: 'owner_kebele', max: 60 }),
+    survey_id: num(b.survey_id, { field: 'survey_id', int: true, min: 1, max: 2147483647 }),
     drivers: validateDrivers(b.drivers),
     insurance_company: str(b.insurance_company, { field: 'insurance_company', max: 120 }),
     insurance_expiry: ymd(b.insurance_expiry, 'insurance_expiry'),
@@ -118,6 +119,13 @@ async function applyPhotos(t, id, photos) {
   }
 }
 
+/** The provider survey record a profile points to must exist and not be archived. */
+async function checkSurvey(t, surveyId) {
+  if (surveyId == null) return;
+  const s = await t.one("SELECT id FROM transport_surveys WHERE id = ? AND status <> 'archived'", surveyId);
+  if (!s) throw bad('INVALID_SURVEY', 'Galmeen qorannoo dhiyeessaa hin argamne', { field: 'survey_id' });
+}
+
 /** Profiles (not archived) that are the same car: same plate, chassis or engine number. */
 async function findDuplicates(db, r, excludeId = 0) {
   const pk = plateKey(r.plate); const ck = vinKey(r.chassis_no); const ek = vinKey(r.engine_no);
@@ -147,6 +155,7 @@ export async function createVehicle(ctx, user, body, ip) {
   const id = await guardUnique(() => ctx.db.tx(async (t) => {
     const dups = await findDuplicates(t, r);
     if (dups.length) throw dupError(dups);
+    await checkSurvey(t, r.survey_id);
     const row = await t.one(`INSERT INTO city_vehicles(${COLS.join(',')}, drivers, plate_key, chassis_key, engine_key, owner_phone_key, registered_by, registered_at, local_date)
         VALUES (${COLS.map(() => '?').join(',')}, ?::jsonb, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     ...COLS.map((c) => r[c]), JSON.stringify(r.drivers), ...keysOf(r), user.id, now.toISOString(), date);
@@ -184,6 +193,7 @@ export async function updateVehicle(ctx, user, id, body, ip) {
       const dups = await findDuplicates(t, r, id);
       if (dups.length) throw dupError(dups);
     }
+    if (!same(v.survey_id, r.survey_id)) await checkSurvey(t, r.survey_id);
     const changes = {};
     for (const f of FIELDS) if (!same(v[f], r[f])) changes[f] = { from: norm(v[f]), to: r[f] };
     for (const slot of Object.keys(photos)) changes[`photo_${slot}`] = { from: null, to: photos[slot] ? 'new' : null };
@@ -225,16 +235,18 @@ export async function getVehicle(ctx, id, user = null) {
   const v = await ctx.db.one(`SELECT v.*, u.full_name registered_by_name, ub.full_name updated_by_name FROM city_vehicles v
       JOIN users u ON u.id = v.registered_by LEFT JOIN users ub ON ub.id = v.updated_by WHERE v.id = ?`, id);
   if (!v || !canSee(user, v)) throw NOT_FOUND();
-  const [revisions, station, photos] = await Promise.all([
+  const [revisions, station, photos, survey] = await Promise.all([
     ctx.db.all(`SELECT r.version, r.action, r.changes, r.changed_at, u.full_name changed_by_name FROM city_vehicle_revisions r
                 JOIN users u ON u.id = r.changed_by WHERE r.vehicle_id = ? ORDER BY r.version DESC`, id),
     ctx.db.one(`SELECT s.id, s.plate, s.status, r.code route_code FROM vehicles s JOIN routes r ON r.id = s.route_id WHERE s.plate_key = ?`, v.plate_key),
-    ctx.db.all('SELECT slot FROM city_vehicle_photos WHERE vehicle_id = ?', id)
+    ctx.db.all('SELECT slot FROM city_vehicle_photos WHERE vehicle_id = ?', id),
+    v.survey_id ? ctx.db.one('SELECT id, provider_name, provider_type, area FROM transport_surveys WHERE id = ?', v.survey_id) : null
   ]);
   const has = new Set(photos.map((p) => p.slot));
   return {
     ...v, ref: ref(v.id), revisions,
     station_vehicle: station || null,
+    survey: survey ? { ...survey, ref: `SV-${String(survey.id).padStart(5, '0')}` } : null,
     photos: Object.fromEntries(PHOTO_SLOTS.map((s) => [s, has.has(s)])),
     can_edit: user ? await canEdit(ctx, user, v) : undefined
   };
@@ -384,4 +396,12 @@ export async function vehicleMeta(ctx) {
   const seen = new Map();
   for (const a of [...areas, ...used]) if (!seen.has(a.toLowerCase())) seen.set(a.toLowerCase(), a);
   return { VEHICLE_TYPES, FUELS, CONDITIONS, LICENSE_GRADES, STATUSES, DOCS, ALERT_DAYS, areas: [...seen.values()] };
+}
+
+/** Plate search for pickers (e.g. the provider survey form): public fields only, every author. */
+export async function lookupVehicles(ctx, q) {
+  const k = plateKey(q);
+  if (k.length < 2) return [];
+  return ctx.db.all(`SELECT id, plate, make, model, vehicle_type FROM city_vehicles WHERE status <> 'archived' AND plate_key LIKE ?
+                     ORDER BY plate_key LIMIT 20`, `%${k}%`);
 }

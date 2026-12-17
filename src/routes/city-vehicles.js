@@ -21,6 +21,7 @@ export function cityVehicleRoutes(ctx) {
   // field staff see only the profiles they registered
   const scoped = (req) => (can(req.user.role, 'fleet.view.all') ? { ...req.query } : { ...req.query, registered_by: req.user.id });
   r.get('/city-vehicles', requirePerm(...VIEW), async (req, res) => res.json(await V.listVehicles(ctx, scoped(req))));
+  r.get('/city-vehicles/lookup', requirePerm('fleet.create', ...VIEW), async (req, res) => res.json(await V.lookupVehicles(ctx, req.query.q)));
   r.get('/city-vehicles/meta', requirePerm('fleet.create', ...VIEW), async (req, res) => res.json(await V.vehicleMeta(ctx)));
   r.get('/city-vehicles/alerts', requirePerm(...VIEW), async (req, res) => res.json(await V.documentAlerts(ctx, scoped(req))));
   r.get('/city-vehicles/stats', requirePerm('fleet.stats'), async (req, res) => res.json(await V.vehicleStats(ctx, req.query)));
