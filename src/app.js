@@ -86,6 +86,8 @@ export function createApp(opts = {}) {
   app.use('/api', api);
 
   if (opts.serveStatic !== false) {
+    // field app (survey + vehicle register) has its own entry page; everything else is the main app
+    app.get(/^\/qorannoo(\/.*)?$/, (req, res) => res.sendFile(path.join(ROOT, 'public', 'qorannoo', 'index.html')));
     app.get(/^\/(?!api\/).*/, (req, res) => res.sendFile(path.join(ROOT, 'public', 'index.html')));
   }
 

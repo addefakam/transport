@@ -1,0 +1,19 @@
+{
+  "id": "/qorannoo/",
+  "name": "Qorannoo Geejjibaa — dhiyeessitoota fi konkolaattota",
+  "short_name": "Qorannoo",
+  "description": "Qorannoo dhiyeessitoota geejjibaa fi galmee konkolaattota magaalaa",
+  "lang": "om",
+  "start_url": "/qorannoo/",
+  "scope": "/qorannoo/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f6f5",
+  "theme_color": "#0f3d3e",
+  "categories": ["government", "productivity"],
+  "icons": [
+    { "src": "/icons/field-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/field-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/field-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
