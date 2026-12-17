@@ -44,7 +44,8 @@ const GROUPS = { survey: { icon: '▦', label: 'nav_survey_group' } };
 
 // Field app (/qorannoo/): only the survey and vehicle register pages.
 const FIELD_PAGES = ['survey', 'fleet', 'survey-records', 'fleet-records', 'survey-stats', 'fleet-stats', 'account'];
-const inApp = (k) => !FIELD || FIELD_PAGES.includes(k);
+// The survey and vehicle register live only in the field app; the main system has the station pages.
+const inApp = (k) => k === 'account' || (FIELD ? FIELD_PAGES.includes(k) : !FIELD_PAGES.includes(k));
 const home = () => (FIELD ? FIELD_PAGES.find((k) => k !== 'account' && allowed(PAGES[k])) : HOME[state.user.role]);
 
 export const can = (perm) => !!state.user?.permissions.includes(perm);
@@ -213,7 +214,7 @@ function renderShell() {
   document.body.className = FIELD ? 'field-mode' : '';
   const u = state.user;
   const nav = Object.entries(PAGES).filter(([k, p]) => k !== 'account' && inApp(k) && allowed(p) && !(p.hideFor || []).includes(u.role));
-  if (FIELD && !nav.length) return fieldRoleView();
+  if (!nav.length) return wrongAppView();
   $('#app').innerHTML = html`
     <a class="skip" href="#main">Skip</a>
     <header class="topbar">
@@ -288,13 +289,13 @@ async function boot() {
   }
 }
 
-/** Field app opened by a role that has no survey / vehicle pages. */
-function fieldRoleView() {
+/** Signed in to the app that has no pages for this role: point to the other app. */
+function wrongAppView() {
   document.body.className = 'is-login';
   $('#app').innerHTML = html`<main class="login-wrap"><div class="login-card" id="field-role-msg">
-      <div class="brand-lg"><span class="logo" aria-hidden="true">⛟</span><div><strong>${t('field_title')}</strong><small>${state.user.full_name} · ${t(`role_${state.user.role}`)}</small></div></div>
-      <p>${t('field_not_for_role')}</p>
-      <a class="btn btn-primary btn-block" href="/">${t('field_open_main')}</a>
+      <div class="brand-lg"><span class="logo" aria-hidden="true">⛟</span><div><strong>${FIELD ? t('field_title') : t('app_title')}</strong><small>${state.user.full_name} · ${t(`role_${state.user.role}`)}</small></div></div>
+      <p>${FIELD ? t('field_not_for_role') : t('main_not_for_role')}</p>
+      <a class="btn btn-primary btn-block" href="${FIELD ? '/' : '/qorannoo/'}">${FIELD ? t('field_open_main') : t('main_open_field')}</a>
       <button class="btn btn-ghost btn-block" id="logout-btn">${t('logout')}</button></div></main>`.html;
   $('#logout-btn').addEventListener('click', logout);
 }

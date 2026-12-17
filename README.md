@@ -137,7 +137,7 @@ sa'aatii hojii, guyyaa torbee, tajaajila xiqqaa, tajaajila dhaabe, gadi bu'iinsa
 Gabaasa guyyaa/torbee/ji'aa/waggaa — print fi CSV.
 
 ### Qorannoo dhiyeessitoota geejjibaa (Transport provider survey)
-Sidebar irratti garee **Qorannoo Geejjibaa** jalatti fuulota sadii:
+Appii addaa **Qorannoo Geejjibaa** (`/qorannoo/`) keessatti qofa argama (sirna buufataa guutuu `/` keessa hin jiru):
 
 - **Qorannoo haaraa** — dhiyeessaa geejjibaa magaalaa keessaa hunda (taaksii, baajaajii, motora, awtoobisii,
   ride-hailing, fe'umsa, gaarii…) galmeessuuf unka mobile-friendly: eenyummaa, abbummaa, waldaa, bakka (kutaa magaalaa,
@@ -156,7 +156,7 @@ Sidebar irratti garee **Qorannoo Geejjibaa** jalatti fuulota sadii:
 Gaheen haaraa **Qorataa (surveyor)** qorannoo qofa hojjeta (kan ofii ilaala). Sakatta'aan dirrees qorannoo galmeessuu danda'a.
 
 ### Galmee konkolaattota magaalaa (City vehicle register)
-Garee **Qorannoo Geejjibaa** jalatti fuulota sadii dabalataa — konkolaataa geejjibaa magaalaa keessaa **hunda**
+Appii **Qorannoo Geejjibaa** (`/qorannoo/`) keessatti fuulota sadii dabalataa — konkolaataa geejjibaa magaalaa keessaa **hunda**
 (buufata kan fayyadamus kan hin fayyadamnes) profaayilii guutuu **tokkoon** galmeessuuf:
 
 - **Konkolaataa galmeessi** — gabatee, koodii naannoo, lakkoofsa shaasii (VIN) fi motoraa; gosa, oomishaa, moodeela, bara,
@@ -177,7 +177,8 @@ API: `/api/city-vehicles` (`POST`, `GET`, `/:id`, `PUT /:id`, `/:id/status`, `/:
 
 ### Appii dirree: Qorannoo Geejjibaa (`/qorannoo/`) — bilbila irratti buufamuu danda'a
 Qorannoo dhiyeessitootaa fi galmee konkolaattotaa qofa kan qabu appii addaa: **`https://<site>/qorannoo/`**.
-Herrega, API fi daataan sirna guutuu wajjin tokko.
+Herrega, API fi daataan sirna guutuu wajjin tokko. Sirni buufataa guutuun (`/`) fuulota qorannoo fi galmee konkolaattotaa **hin qabu**;
+qorataan sirna guutuu seene gara appii kanaatti qajeelfama.
 
 - Bilbila irratti menu gadii (tab bar); fuulonni buufataa (daashboordii, kaffaltii…) hin mul'atan.
 - **Buusuu (install):** Android/Chrome irratti "Appii buusi" cuqaasi; iPhone irratti Safari → Share → *Add to Home Screen*.

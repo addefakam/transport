@@ -166,7 +166,25 @@ try {
   });
 
   // ------------------------------------------------ transport provider survey
-  const Q = await login('surveyor', { width: 390, height: 844 });
+  await check('main system has no survey or vehicle-register pages', async () => {
+    await A.page.goto(`${base}/#dashboard`);
+    await A.page.waitForSelector('#sidebar a[data-nav=dashboard].active');
+    const navs = await A.page.$$eval('#sidebar a[data-nav]', (as) => as.map((a) => a.dataset.nav));
+    for (const k of ['survey', 'survey-records', 'survey-stats', 'fleet', 'fleet-records', 'fleet-stats']) assert.ok(!navs.includes(k), k);
+    assert.equal(await A.page.locator('.nav-group').count(), 0);
+    await A.page.goto(`${base}/#survey-records`);
+    await A.page.waitForFunction(() => location.hash === '#dashboard');
+  });
+  await check('a surveyor signing in to the main system is sent to the field app', async () => {
+    const R = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const p = await R.newPage();
+    await p.goto(base);
+    await p.fill('input[name=username]', 'surveyor'); await p.fill('input[name=password]', PW); await p.click('button[type=submit]');
+    await p.waitForSelector('#field-role-msg');
+    assert.equal(await p.getAttribute('#field-role-msg a.btn-primary', 'href'), '/qorannoo/');
+    await R.close();
+  });
+  const Q = await login('surveyor', { width: 390, height: 844 }, '/qorannoo/');
   const fillSurvey = async (name) => {
     await Q.page.fill('#sv-form [name=provider_name]', name);
     await Q.page.selectOption('#sv-form [name=provider_type]', 'bajaj');
@@ -179,9 +197,10 @@ try {
     await Q.page.click('#sv-form .chips label:has-text("Gatii boba")');
     await Q.page.click('#sv-form .rating label:nth-child(5)');
   };
-  await check('surveyor lands on the survey form; sidebar shows the survey group', async () => {
+  await check('surveyor lands on the survey form in the field app', async () => {
     assert.match(await Q.page.textContent('h1'), /Qorannoo dhiyeessitoota/);
-    assert.equal(await Q.page.locator('.nav-group a').count(), 4, 'survey, survey records, register vehicle, vehicle records');
+    const navs = await Q.page.$$eval('#sidebar a[data-nav]', (as) => as.map((a) => a.dataset.nav).filter((n) => n !== 'account'));
+    assert.equal(navs.length, 4, 'survey, survey records, register vehicle, vehicle records');
   });
   await check('required fields are checked before sending', async () => {
     await Q.page.click('#sv-submit');
@@ -210,7 +229,7 @@ try {
   });
   await check('admin opens the record, sees history, verifies it', async () => {
     await A.page.click('.topbar [data-lang=om]');
-    await A.page.goto(`${base}/#survey-records`);
+    await A.page.goto(`${base}/qorannoo/#survey-records`);
     await A.page.waitForSelector('#sv-list tbody tr');
     await A.page.click('#sv-list tbody tr:first-child td:nth-child(2)');
     await A.page.waitForSelector('[data-st="verified"]');
@@ -219,7 +238,7 @@ try {
     assert.match(await A.page.textContent('#main'), /Mirkanaa'e/);
   });
   await check('survey statistics render', async () => {
-    await A.page.goto(`${base}/#survey-stats`);
+    await A.page.goto(`${base}/qorannoo/#survey-stats`);
     await A.page.waitForSelector('#ss-hourly svg');
     assert.match(await A.page.textContent('.kpi-hero'), /1/);
     await shot(A.page, 'survey-stats');
@@ -227,7 +246,7 @@ try {
 
   // ------------------------------------------------ city vehicle register
   await check('surveyor registers a full vehicle profile (mobile)', async () => {
-    await Q.page.goto(`${base}/#fleet`);
+    await Q.page.goto(`${base}/qorannoo/#fleet`);
     await Q.page.waitForSelector('#fl-form');
     await Q.page.click('#fl-submit');
     await Q.page.waitForSelector('label.invalid [name=plate]');
@@ -262,7 +281,7 @@ try {
     await Q.page.click('.modal [data-close]');
   });
   await check('admin sees the profile, its expired documents, and verifies it', async () => {
-    await A.page.goto(`${base}/#fleet-records`);
+    await A.page.goto(`${base}/qorannoo/#fleet-records`);
     await A.page.waitForSelector('#fl-list tbody tr');
     assert.match(await A.page.textContent('#fl-list'), /3-77777 OR/);
     await A.page.click('#fl-list tbody tr:first-child td:nth-child(3)');
@@ -273,7 +292,7 @@ try {
     await shot(A.page, 'fleet-detail');
   });
   await check('vehicle statistics render with document alerts', async () => {
-    await A.page.goto(`${base}/#fleet-stats`);
+    await A.page.goto(`${base}/qorannoo/#fleet-stats`);
     await A.page.waitForSelector('#fs-age svg');
     await A.page.waitForSelector('#fs-type .hbar, #fs-type > *');
     assert.match(await A.page.textContent('#fs-body'), /3-77777 OR/);
